@@ -70,7 +70,21 @@ export function drawSeg(g, s, ws, i, live) {
     g.fillStyle = s.c; g.beginPath(); g.moveTo(x0 - nx, y0 - ny); g.lineTo(x0 + nx, y0 + ny); g.lineTo(x1 + nx, y1 + ny); g.lineTo(x1 - nx, y1 - ny); g.closePath(); g.fill(); return;
   }
   if (nib === 'chisel') { chiselSeg(g, s, ws, x0, y0, x1, y1); return; }
-  g.strokeStyle = s.c; g.lineCap = 'round'; g.lineWidth = (w0 + w1) / 2; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+  // Згладжування: замість ламаної — квадратичні криві через середини відрізків (точка i-1 — контрольна).
+  // Сегмент i малює шматок від mid(i-2,i-1) до mid(i-1,i); хвіст до останньої точки — strokeTail().
+  g.strokeStyle = s.c; g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = (w0 + w1) / 2; g.beginPath();
+  const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  if (i === 1) { g.moveTo(x0, y0); g.lineTo(mx, my); }
+  else { const xp = p[2 * i - 4], yp = p[2 * i - 3]; g.moveTo((xp + x0) / 2, (yp + y0) / 2); g.quadraticCurveTo(x0, y0, mx, my); }
+  g.stroke();
+}
+// Останній шматок згладженого штриха: від середини останнього відрізка до кінцевої точки
+export function strokeTail(g, s, ws) {
+  const p = s.p, n = p.length / 2, nib = s.n || 'ball';
+  if (n < 2 || nib === 'pencil' || nib === 'calli' || nib === 'chisel') return;
+  const x0 = p[p.length - 4], y0 = p[p.length - 3], x1 = p[p.length - 2], y1 = p[p.length - 1];
+  g.strokeStyle = s.c; g.lineCap = 'round'; g.lineWidth = widthAt(s, n - 1, n, ws);
+  g.beginPath(); g.moveTo((x0 + x1) / 2, (y0 + y1) / 2); g.lineTo(x1, y1); g.stroke();
 }
 
 function arrowHead(g, x0, y0, x1, y1, len) {
@@ -116,8 +130,9 @@ export function drawStroke(g, s, ws) {
       const og = off.getContext('2d'); og.globalAlpha = 1;
       if (g.getTransform) og.setTransform(g.getTransform());
       for (let i = 1; i < n; i++) drawSeg(og, s, ws, i);
+      strokeTail(og, s, ws);
       g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(off, 0, 0); g.restore();
-    } else for (let i = 1; i < n; i++) drawSeg(g, s, ws, i);
+    } else { for (let i = 1; i < n; i++) drawSeg(g, s, ws, i); strokeTail(g, s, ws); }
   }
   g.restore();
 }
