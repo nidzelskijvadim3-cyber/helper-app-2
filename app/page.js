@@ -183,7 +183,8 @@ function parseQuiz(raw) {
 const okOf = (t, q, i) => (q.type === 'choice' ? t.ans[i] === q.answer : (t.grades && t.grades[i] ? t.grades[i].score >= 0.7 : null));
 const tScore = t => t.qs.reduce((s, q, i) => s + (q.type === 'choice' ? (t.ans[i] === q.answer ? 1 : 0) : (t.grades && t.grades[i] ? t.grades[i].score : 0)), 0);
 
-async function callAI(body, signal) {
+// Відповідь сервера цілком { text, ai, fb } — для Помічника в редакторі (примітка «Відповідає запасний ШІ»)
+async function callAIx(body, signal) {
   let r;
   try {
     r = await fetch('/api/chat', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-pass': localStorage.getItem('helper-pass') || '' }, body: JSON.stringify({ ...body, lang: getLang() }) });
@@ -195,8 +196,9 @@ async function callAI(body, signal) {
     if (d.detail) console.warn('[ШІ]', d.detail);
     const err = new Error(d.error || tr("Порожня відповідь")); err.code = r.status; err.detail = d.detail; throw err;
   }
-  return d.text;
+  return d;
 }
+const callAI = (body, signal) => callAIx(body, signal).then(d => d.text);
 
 function Rich({ text }) {
   const inline = (str, k) => String(str).split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((p, i) => (p.length > 4 && p.startsWith('**') && p.endsWith('**') ? <b key={k + '-' + i}>{p.slice(2, -2)}</b> : p.length > 2 && p.startsWith('`') && p.endsWith('`') ? <code key={k + '-' + i}>{p.slice(1, -1)}</code> : p));
@@ -592,7 +594,8 @@ export default function Home() {
   const askFromEditor = info => {
     setLastMat({ k: 'doc', id: info.id, title: info.title, type: info.type, page: info.page });
     // ласо: info.sel — область виділення (рендериться лише вона), info.text — заготовка запиту без автонадсилання
-    setAiPend({ ctx: { k: 'doc', id: info.id, title: info.title, type: info.type, pages: [info.page], ...(info.sel ? { sel: info.sel } : {}) }, ...(info.text ? { text: info.text } : {}) });
+    // info.msgs — розмова з картки Помічника на сторінці («Продовжити в чаті»): стає новою розмовою в панелі
+    setAiPend({ ctx: { k: 'doc', id: info.id, title: info.title, type: info.type, pages: [info.page], ...(info.sel ? { sel: info.sel } : {}) }, ...(info.text ? { text: info.text } : {}), ...(info.msgs ? { msgs: info.msgs } : {}) });
     if (window.matchMedia('(min-width:768px)').matches) setAiOpen(true); else setTab('ai');
   };
   // запит до Помічника з будь-якого розділу: на iPad — права панель (розділ лишається на місці), на телефоні — вкладка
@@ -1037,6 +1040,8 @@ export default function Home() {
     if (e.repeat && !sc.rep) return;
     if (sc.one && (!oneKeys || !wideKb)) return;
     const run = f => { e.preventDefault(); f(); };
+    // відкритий редактор: ⌘J — картка Помічника на сторінці (editor-ai-inline-spec 2.1), її обробляє редактор
+    if (sc.id === 'ai' && document.documentElement.classList.contains('ed-open') && !(e.target && e.target.closest && e.target.closest('.aip'))) return;
     if (sc.id === 'ai') { if (modal || (layer && win === 'c')) return; run(() => { if (win !== 'c') setAiOpen(!aiOpen); else goTab('ai'); }); return; }
     if (sc.id === 'keys') { if (modal) return; run(openKb); return; }
     if (modal || layer) return;
@@ -1362,7 +1367,7 @@ export default function Home() {
         onNoteFav={id => setNotes(notes.map(n => n.id === id ? { ...n, fav: !n.fav } : n))}
         onNoteMove={(id, folder) => setNotes(notes.map(n => n.id === id ? { ...n, folder } : n))}
         onNoteDel={id => setNotes(notes.filter(n => n.id !== id))}
-        onAsk={askFromEditor} aiOn={aiOpen && win !== 'c'} onAiClose={() => setAiOpen(false)} aiBtn={aiBtn} openReq={openReq} onOpenReqDone={() => setOpenReq(null)} onOpened={m => { setLastMat(m); setEdDoc(m); }} onEdClose={() => setEdDoc(null)} />}
+        onAsk={askFromEditor} aiCall={callAIx} aiOn={aiOpen && win !== 'c'} onAiClose={() => setAiOpen(false)} aiBtn={aiBtn} openReq={openReq} onOpenReqDone={() => setOpenReq(null)} onOpened={m => { setLastMat(m); setEdDoc(m); }} onEdClose={() => setEdDoc(null)} />}
 
       {tab === 'cards' && !deckV && (() => {
         const testsList = idp => tests.length > 0 && <section className="lsec" aria-labelledby={idp + '-h'}>

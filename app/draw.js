@@ -112,6 +112,8 @@ export function drawStroke(g, s, ws) {
   const p = s.p;
   if (s.k === 'text') {
     g.font = (s.s * ws) + 'px ' + TEXT_FONT;
+    // r — поворот (радіани) навколо точки x,y (базова лінія першого рядка); старі записи без r — як раніше
+    if (s.r) { g.translate(s.x, s.y); g.rotate(s.r); g.translate(-s.x, -s.y); }
     textLines(g, s, ws).forEach((ln, i) => g.fillText(ln, s.x, s.y + i * s.s * ws * 1.25));
   } else if (s.k) {
     g.beginPath();
@@ -120,6 +122,8 @@ export function drawStroke(g, s, ws) {
     else if (s.k === 'rect') g.rect(Math.min(p[0], p[2]), Math.min(p[1], p[3]), Math.abs(p[2] - p[0]), Math.abs(p[3] - p[1]));
     else if (s.k === 'oval') g.ellipse((p[0] + p[2]) / 2, (p[1] + p[3]) / 2, Math.abs(p[2] - p[0]) / 2 || 0.1, Math.abs(p[3] - p[1]) / 2 || 0.1, 0, 0, Math.PI * 2);
     else if (s.k === 'triangle') { g.moveTo((p[0] + p[2]) / 2, p[1]); g.lineTo(p[2], p[3]); g.lineTo(p[0], p[3]); g.closePath(); }
+    // poly — фігура після повороту ласо (прямокутник / овал / трикутник стають замкненою ламаною)
+    else if (s.k === 'poly') { g.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.closePath(); }
     g.stroke();
   } else if (isHl(s)) {
     if (s.a && s.a < 1) g.globalCompositeOperation = 'multiply';
@@ -181,11 +185,14 @@ export function ptsOf(s, ws) {
   if (s.k === 'line' || s.k === 'arrow') return line(s.p[0], s.p[1], s.p[2], s.p[3], []);
   if (s.k === 'rect') { const a = s.p[0], b = s.p[1], c = s.p[2], d = s.p[3], o = []; for (let i = 0; i <= 8; i++) { const t = i / 8; o.push(a + (c - a) * t, b, a + (c - a) * t, d, a, b + (d - b) * t, c, b + (d - b) * t); } return o; }
   if (s.k === 'oval') { const o = []; for (let i = 0; i < 24; i++) { const t = i / 24 * Math.PI * 2; o.push((s.p[0] + s.p[2]) / 2 + Math.cos(t) * (s.p[2] - s.p[0]) / 2, (s.p[1] + s.p[3]) / 2 + Math.sin(t) * (s.p[3] - s.p[1]) / 2); } return o; }
+  if (s.k === 'poly') { const o = [], n = s.p.length / 2; for (let i = 0; i < n; i++) { const j = (i + 1) % n; line(s.p[2 * i], s.p[2 * i + 1], s.p[2 * j], s.p[2 * j + 1], o); } return o; }
   if (s.k === 'triangle') { const mx = (s.p[0] + s.p[2]) / 2, o = []; line(mx, s.p[1], s.p[2], s.p[3], o); line(s.p[2], s.p[3], s.p[0], s.p[3], o); line(s.p[0], s.p[3], mx, s.p[1], o); return o; }
   return s.p;
 }
 
 // ===== Ласо =====
+export const rotPt = (x, y, a, cx, cy) => { const c = Math.cos(a), sn = Math.sin(a), dx = x - cx, dy = y - cy; return [cx + dx * c - dy * sn, cy + dx * sn + dy * c]; };
+const aabb = q => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const [x, y] of q) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } return [x0, y0, x1, y1]; };
 // Рамка об'єкта в координатах сторінки: [x0, y0, x1, y1] з урахуванням товщини лінії
 export function strokeBox(s, ws) {
   if (s.k === 'text') {
@@ -193,7 +200,9 @@ export function strokeBox(s, ws) {
     let w = 0, lines;
     if (mg) { mg.font = fs + 'px ' + TEXT_FONT; lines = textLines(mg, s, ws); for (const ln of lines) w = Math.max(w, mg.measureText(ln).width); }
     else { lines = String(s.t || '').split('\n'); w = Math.max(...lines.map(l => l.length)) * fs * 0.55; }
-    return [s.x, s.y - fs * 0.85, s.x + w, s.y + (lines.length - 1) * fs * 1.25 + fs * 0.25];
+    const b = [s.x, s.y - fs * 0.85, s.x + w, s.y + (lines.length - 1) * fs * 1.25 + fs * 0.25];
+    if (!s.r) return b;
+    return aabb([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]].map(q => rotPt(q[0], q[1], s.r, s.x, s.y)));
   }
   const q = s.k ? ptsOf(s, ws) : s.p;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -217,6 +226,43 @@ export function xformStroke(s, f) {
   if (s.p) { const p = new Array(s.p.length); for (let i = 0; i < p.length; i += 2) { p[i] = X(s.p[i]); p[i + 1] = Y(s.p[i + 1]); } o.p = p; }
   if (k !== 1 && s.w) o.w = Math.max(0.5, r1(s.w * k));
   return o;
+}
+// Поворот штриха на a (радіани) навколо (cx, cy). Прямокутник / овал / трикутник стають k:'poly' (замкнена ламана)
+export function rotStroke(s, a, cx, cy) {
+  const o = { ...s }, R = (x, y) => rotPt(x, y, a, cx, cy);
+  if (s.k === 'text') { const [x, y] = R(s.x, s.y); o.x = r1(x); o.y = r1(y); const r = ((s.r || 0) + a) % (2 * Math.PI); if (Math.abs(r) < 1e-3) delete o.r; else o.r = Math.round(r * 1e4) / 1e4; return o; }
+  let p = s.p;
+  if (s.k === 'rect' || s.k === 'triangle' || s.k === 'oval') {
+    const x0 = Math.min(p[0], p[2]), x1 = Math.max(p[0], p[2]), y0 = Math.min(p[1], p[3]), y1 = Math.max(p[1], p[3]);
+    if (s.k === 'rect') p = [x0, y0, x1, y0, x1, y1, x0, y1];
+    else if (s.k === 'triangle') p = [(p[0] + p[2]) / 2, p[1], p[2], p[3], p[0], p[3]];
+    else { p = []; for (let i = 0; i < 48; i++) { const t = i / 48 * Math.PI * 2; p.push((x0 + x1) / 2 + Math.cos(t) * (x1 - x0) / 2, (y0 + y1) / 2 + Math.sin(t) * (y1 - y0) / 2); } }
+    o.k = 'poly';
+  }
+  if (p) { const q = new Array(p.length); for (let i = 0; i < p.length; i += 2) { const [x, y] = R(p[i], p[i + 1]); q[i] = r1(x); q[i + 1] = r1(y); } o.p = q; }
+  return o;
+}
+// Об'єкт сторінки: перенесення / масштаб (як xformStroke, від центру об'єкта) і поворот навколо (cx, cy)
+export function xformItem(it, f) {
+  const k = f.k == null ? 1 : f.k, cx = it.x + it.w / 2, cy = it.y + it.h / 2, ncx = f.ox + (cx - f.ox) * k + f.dx, ncy = f.oy + (cy - f.oy) * k + f.dy, w = it.w * k, h = it.h * k;
+  return { ...it, x: r1(ncx - w / 2), y: r1(ncy - h / 2), w: r1(w), h: r1(h) };
+}
+export function rotItem(it, a, cx, cy) {
+  const [ncx, ncy] = rotPt(it.x + it.w / 2, it.y + it.h / 2, a, cx, cy), r = ((it.r || 0) + a) % (2 * Math.PI), o = { ...it, x: r1(ncx - it.w / 2), y: r1(ncy - it.h / 2) };
+  if (Math.abs(r) < 1e-3) delete o.r; else o.r = Math.round(r * 1e4) / 1e4;
+  return o;
+}
+// Об'єкт у петлі: ≥ 50 % точок сітки 5×5 його (повернутого) прямокутника всередині контуру
+export function itemInPoly(it, poly) {
+  let a = 0; const c = Math.cos(it.r || 0), sn = Math.sin(it.r || 0), cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+  for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) { const lx = (i / 4 - 0.5) * it.w, ly = (j / 4 - 0.5) * it.h; if (inPoly(poly, cx + lx * c - ly * sn, cy + lx * sn + ly * c)) a++; }
+  return a >= 13;
+}
+// Текст PDF у петлі: рядки tx [{ s, x, y, w, h }], центр яких усередині контуру, у порядку читання (згори вниз, зліва направо)
+export function txPick(tx, poly) {
+  if (!Array.isArray(tx) || !poly || poly.length < 6) return [];
+  const got = tx.filter(l => l && l.s && inPoly(poly, l.x + l.w / 2, l.y + l.h / 2));
+  return got.sort((a, b) => (Math.abs(a.y - b.y) < Math.min(a.h, b.h) * 0.5 ? a.x - b.x : a.y - b.y));
 }
 export function inPoly(poly, x, y) {
   let c = false;
