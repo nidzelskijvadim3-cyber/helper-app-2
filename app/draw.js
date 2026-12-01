@@ -59,8 +59,11 @@ export function drawSeg(g, s, ws, i, live) {
     // v2: натиск керує насиченістю (а не лише шириною)
     const sat = s.v >= 2 && s.pr ? 0.45 + 0.75 * (s.pr[i] == null ? 0.5 : s.pr[i]) : 1;
     g.fillStyle = s.c; const a0 = g.globalAlpha;
+    // зерно йде по тій самій згладженій кривій, що й ручка: від mid(i-2,i-1) через точку i-1 до mid(i-1,i)
+    const ax = i === 1 ? x0 : (p[2 * i - 4] + x0) / 2, ay = i === 1 ? y0 : (p[2 * i - 3] + y0) / 2, bx = (x0 + x1) / 2, by = (y0 + y1) / 2;
     for (let k = 0; k <= steps; k++) {
-      const t = k / steps, w = w0 + (w1 - w0) * t, cx = x0 + (x1 - x0) * t, cy = y0 + (y1 - y0) * t, dots = clamp(Math.round(w / ws * 1.1), 3, 14);
+      const t = k / steps, u = 1 - t, w = w0 + (w1 - w0) * t, dots = clamp(Math.round(w / ws * 1.1), 3, 14);
+      const cx = i === 1 ? ax + (bx - ax) * t : u * u * ax + 2 * u * t * x0 + t * t * bx, cy = i === 1 ? ay + (by - ay) * t : u * u * ay + 2 * u * t * y0 + t * t * by;
       for (let j = 0; j < dots; j++) { const a = r() * 6.2832, rr = Math.sqrt(r()) * w / 2; g.globalAlpha = Math.min(1, a0 * (0.28 + r() * 0.55) * sat); g.fillRect(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, 1.3 * ws, 1.3 * ws); }
     }
     g.globalAlpha = a0; return;
@@ -81,8 +84,16 @@ export function drawSeg(g, s, ws, i, live) {
 // Останній шматок згладженого штриха: від середини останнього відрізка до кінцевої точки
 export function strokeTail(g, s, ws) {
   const p = s.p, n = p.length / 2, nib = s.n || 'ball';
-  if (n < 2 || nib === 'pencil' || nib === 'calli' || nib === 'chisel') return;
+  if (n < 2 || nib === 'calli' || nib === 'chisel') return;
   const x0 = p[p.length - 4], y0 = p[p.length - 3], x1 = p[p.length - 2], y1 = p[p.length - 1];
+  if (nib === 'pencil') {
+    // хвіст олівця — тим самим зерном по прямій від середини останнього відрізка
+    const i = n - 1, r = rng(((s.seed || 7) * 131 + i * 1259) | 0), w = widthAt(s, i, n, ws), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+    const steps = Math.max(1, Math.ceil(Math.hypot(x1 - mx, y1 - my) / (0.9 * ws))), sat = s.v >= 2 && s.pr ? 0.45 + 0.75 * (s.pr[i] == null ? 0.5 : s.pr[i]) : 1;
+    const a0 = g.globalAlpha, dots = clamp(Math.round(w / ws * 1.1), 3, 14); g.fillStyle = s.c;
+    for (let k = 0; k <= steps; k++) { const t = k / steps, cx = mx + (x1 - mx) * t, cy = my + (y1 - my) * t; for (let j = 0; j < dots; j++) { const a = r() * 6.2832, rr = Math.sqrt(r()) * w / 2; g.globalAlpha = Math.min(1, a0 * (0.28 + r() * 0.55) * sat); g.fillRect(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, 1.3 * ws, 1.3 * ws); } }
+    g.globalAlpha = a0; return;
+  }
   g.strokeStyle = s.c; g.lineCap = 'round'; g.lineWidth = widthAt(s, n - 1, n, ws);
   g.beginPath(); g.moveTo((x0 + x1) / 2, (y0 + y1) / 2); g.lineTo(x1, y1); g.stroke();
 }
