@@ -293,9 +293,76 @@ export function rulerSnap(r, x, y, thr) {
   return dist <= thr && q.t >= -thr && q.t <= r.len + thr ? { ...q, dist } : null;
 }
 
-// extra — штрих, що малюється зараз (для виділювача під чорнилом він стає в шар «під»)
-export function renderPage(g, p, im, extra) {
-  const ws = p.w / 1200;
+// ===== Об'єкти сторінки (editor-v2, етап 2): page.items =====
+// page.items — необов'язковий масив (старі сторінки без нього = порожньо, без міграції). Кожен об'єкт — прямокутник у координатах сторінки:
+//   { id, t, x, y, w, h, r? }  x/y — лівий верхній кут неповернутого прямокутника, r — поворот (радіани) навколо центру.
+//   t: 'img'  — картинка: src (dataURL JPEG/PNG), nw/nh (пікселі src), alt? (опис)
+//   t: 'tape' — стрічка: c (заливка), e (край); стан «відкрита» не зберігається (живе в редакторі)
+// Шари: фон → шаблон → картинки → виділювач «під» → чорнило й текст → стрічки (закривають усе під собою).
+export const TAPES = [['#C9CCD1', '#6B7078', 'Сіра'], ['#F2D27A', '#8A6A0E', 'Жовта'], ['#A9C7EC', '#3F6FA8', 'Блакитна']];
+export const tapeEdge = c => { const x = TAPES.find(t => t[0].toLowerCase() === String(c).toLowerCase()); return x ? x[1] : '#6B7078'; };
+export const itemsOf = p => (p && Array.isArray(p.items) ? p.items : []);
+export const newItemId = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
+// Кеш декодованих картинок за src (один Image на картинку, скільки б разів її не малювали); не більше 48 записів
+const IMC = new Map();
+export function itemImg(src, onLoad) {
+  let e = IMC.get(src);
+  if (!e) {
+    if (IMC.size >= 48) IMC.delete(IMC.keys().next().value);
+    e = { im: null, err: false, cbs: [] }; IMC.set(src, e);
+    const i = new Image();
+    i.onload = () => { e.im = i; const c = e.cbs; e.cbs = []; c.forEach(f => f()); };
+    i.onerror = () => { e.err = true; const c = e.cbs; e.cbs = []; c.forEach(f => f()); };
+    i.src = src;
+  }
+  if (e.im || e.err) return e.im;
+  if (onLoad && !e.cbs.includes(onLoad)) e.cbs.push(onLoad);
+  return null;
+}
+// Дочекатися всіх картинок сторінки (експорт PDF, мініатюри, Помічник) — renderPage синхронний
+export const preloadItems = p => Promise.all(itemsOf(p).filter(it => it.t === 'img' && it.src).map(it => new Promise(res => { if (itemImg(it.src, res) || (IMC.get(it.src) || {}).err) res(); })));
+// точка сторінки → локальні координати об'єкта (з урахуванням повороту)
+export function itemLocal(it, x, y) {
+  if (!it.r) return [x - it.x, y - it.y];
+  const cx = it.x + it.w / 2, cy = it.y + it.h / 2, c = Math.cos(-it.r), s = Math.sin(-it.r), dx = x - cx, dy = y - cy;
+  return [dx * c - dy * s + it.w / 2, dx * s + dy * c + it.h / 2];
+}
+export function itemHit(it, x, y, pad = 0) { const [lx, ly] = itemLocal(it, x, y); return lx >= -pad && ly >= -pad && lx <= it.w + pad && ly <= it.h + pad; }
+// Рамка (AABB) об'єкта з поворотом: [x0, y0, x1, y1] — як strokeBox, для ласо етапу 3
+export function itemBox(it) {
+  if (!it.r) return [it.x, it.y, it.x + it.w, it.y + it.h];
+  const cx = it.x + it.w / 2, cy = it.y + it.h / 2, c = Math.abs(Math.cos(it.r)), s = Math.abs(Math.sin(it.r)), hw = (it.w * c + it.h * s) / 2, hh = (it.w * s + it.h * c) / 2;
+  return [cx - hw, cy - hh, cx + hw, cy + hh];
+}
+// верхній об'єкт під точкою: t — тип ('tape' | 'img' | null — будь-який; стрічки лежать вище за картинки)
+export function itemAt(p, x, y, t, pad = 0) {
+  const its = itemsOf(p);
+  for (const k of t ? [t] : ['tape', 'img']) for (let i = its.length - 1; i >= 0; i--) if (its[i].t === k && itemHit(its[i], x, y, pad)) return its[i];
+  return null;
+}
+const rrect = (g, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
+// o: { open: Set id відкритих стрічок, skip: id об'єкта, якого не малювати, onLoad: перемалювати, коли картинка декодується }
+export function drawItem(g, it, ws, o) {
+  g.save();
+  if (it.r) { const cx = it.x + it.w / 2, cy = it.y + it.h / 2; g.translate(cx, cy); g.rotate(it.r); g.translate(-cx, -cy); }
+  if (it.t === 'img') {
+    const im = it.src ? itemImg(it.src, o && o.onLoad) : null;
+    if (im) g.drawImage(im, it.x, it.y, it.w, it.h);
+    else { g.fillStyle = '#E4E7EC'; g.fillRect(it.x, it.y, it.w, it.h); }
+  } else if (it.t === 'tape') {
+    const open = !!(o && o.open && o.open.has(it.id));
+    rrect(g, it.x, it.y, it.w, it.h, 4 * ws);
+    if (!open) { g.fillStyle = it.c || TAPES[0][0]; g.fill(); }
+    g.lineWidth = Math.max(1.5, 2.5 * ws); g.strokeStyle = it.e || tapeEdge(it.c);
+    if (open) g.setLineDash([8 * ws, 6 * ws]);
+    g.stroke();
+  }
+  g.restore();
+}
+
+// extra — штрих, що малюється зараз (для виділювача під чорнилом він стає в шар «під»); o — див. drawItem
+export function renderPage(g, p, im, extra, o) {
+  const ws = p.w / 1200, its = itemsOf(p), skip = o && o.skip;
   g.fillStyle = '#fff'; g.fillRect(0, 0, p.w, p.h);
   if (im) g.drawImage(im, 0, 0, p.w, p.h);
   if (p.tpl === 'lined' || p.tpl === 'grid') {
@@ -305,9 +372,11 @@ export function renderPage(g, p, im, extra) {
     g.stroke();
   }
   if (p.tpl === 'dots') { g.fillStyle = '#b8c2d3'; for (let y = 60 * ws; y < p.h; y += 60 * ws) for (let x = 60 * ws; x < p.w; x += 60 * ws) { g.beginPath(); g.arc(x, y, 3 * ws, 0, 7); g.fill(); } }
+  for (const it of its) if (it.t === 'img' && it.id !== skip) drawItem(g, it, ws, o);
   // шар «під»: новий виділювач (u) не зафарбовує текст і чорнило
   for (const s of p.strokes) if (s.u) drawStroke(g, s, ws);
   if (extra && extra.u) drawStroke(g, extra, ws);
   for (const s of p.strokes) if (!s.u) drawStroke(g, s, ws);
   if (extra && !extra.u) drawStroke(g, extra, ws);
+  for (const it of its) if (it.t === 'tape' && it.id !== skip) drawItem(g, it, ws, o);
 }

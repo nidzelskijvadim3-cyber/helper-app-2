@@ -5,7 +5,7 @@
 // pdf.js: legacy-збірка (полiфіли для старіших Safari/iPadOS, де немає Promise.withResolvers тощо).
 // Worker — окремий файл public/pdf.worker.min.mjs, копія node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs
 // тієї самої версії (копіюється скриптом postinstall; версії бібліотеки й worker мають збігатися).
-import { renderPage } from './draw';
+import { renderPage, preloadItems } from './draw';
 
 export const PDF_MAX_PAGES = 50;
 export const PDF_MAX_BYTES = 50 * 1024 * 1024;
@@ -108,6 +108,7 @@ export async function exportPdf(doc, nums, { onPage, signal } = {}) {
     if (signal && signal.aborted) throw abortErr();
     const p = doc.pages[nums[k] - 1]; if (!p) continue;
     const im = p.img ? await loadImg(p.img).catch(() => null) : null;
+    await preloadItems(p); // картинки на сторінці; стрічки в PDF — закриті (рішення власника, editor-v2-spec 8)
     // фон-зображення — у його власній роздільності; зошит/дошка — до 2× (довша сторона ≤ 2400 px), щоб лінії й текст були чіткі
     const sc = p.img ? 1 : Math.min(2, 2400 / Math.max(p.w, p.h));
     const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(p.w * sc)); c.height = Math.max(1, Math.round(p.h * sc));

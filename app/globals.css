@@ -1675,3 +1675,55 @@ html.ai-ov .nv.ed .ftb.h:not(.tpill){left:calc(50% - var(--ai-w) / 2);max-width:
 .pin{display:block;width:100%;height:44px;padding:0 var(--s-3);border:1px solid var(--bd);border-radius:var(--r-12);background:var(--fill);color:var(--tx);font:var(--fs-sm)/1 var(--font-body);margin:0 0 var(--s-1)}
 /* телефон: «Вкладки · N» — нижній лист */
 .pop.psheet{left:0;right:0;bottom:0;top:auto;max-width:none;margin:0;border-radius:var(--r-20) var(--r-20) 0 0;padding-bottom:calc(12px + env(safe-area-inset-bottom));max-height:70%}
+
+/* ===== Редактор v2, етап 2 (editor-v2-spec §5 Т4, §6, §7, §8) ===== */
+/* Т4: Зображення + Стрічка → слот .x-its (горизонтальна <831 ширини столу, вертикальна <831 висоти); на Т6 — разом із рідкісними в .x-slot */
+.ftb .x-its{display:none}
+@container desk (max-width:830.98px){.ftb.h .x-it{display:none}.ftb.h .x-its{display:flex}}
+@container desk (max-width:646.98px){.ftb.h .x-its{display:none}}
+@container desk (max-height:830.98px){.ftb.v .x-it{display:none}.ftb.v .x-its{display:flex}}
+@container desk (max-height:646.98px){.ftb.v .x-its{display:none}}
+
+/* ----- панель сторінок (6): ≥1200 закріплена, 560–1199 поверх, <560 нижній лист ----- */
+.pp{flex:none;width:var(--pages-w);display:flex;flex-direction:column;min-height:0;background:var(--panel);border-right:1px solid var(--bd2);position:relative;z-index:4;-webkit-user-select:none;user-select:none}
+.pp.over{position:absolute;left:0;top:0;bottom:0;z-index:6;box-shadow:var(--shadow-pop)}
+.pp.sheet{position:absolute;left:0;right:0;bottom:0;top:auto;width:auto;max-height:72%;border-right:0;border-radius:var(--r-20) var(--r-20) 0 0;box-shadow:var(--shadow-pop);z-index:6;padding-bottom:env(safe-area-inset-bottom)}
+.pp-hd{flex:none;height:var(--hd-h);display:flex;align-items:center;gap:var(--s-2);padding:0 var(--s-1) 0 var(--s-4);border-bottom:1px solid var(--bd2)}
+.pp-hd h2{margin:0;font:600 var(--fs-t3)/1.25 var(--font-display)}
+.pp-c{flex:1;color:var(--tx2);font-size:var(--fs-cap);font-weight:600;font-variant-numeric:tabular-nums}
+.pp-grid{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;list-style:none;margin:0;padding:var(--s-4);display:grid;grid-template-columns:repeat(2,minmax(0,var(--thumb-w)));justify-content:center;column-gap:var(--s-4);row-gap:var(--s-2);align-content:start}
+.pp.sheet .pp-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.pth{position:relative;display:flex;flex-direction:column;min-width:0}
+.pth .pg{display:flex;align-items:center;justify-content:center;width:100%;min-height:72px;padding:0;border:0;background:none;cursor:pointer;touch-action:pan-y;-webkit-touch-callout:none;border-radius:6px}
+.pg-im{display:block;width:100%;max-height:144px;border-radius:6px;background:#fff center/cover no-repeat;box-shadow:var(--shadow-page)}
+.pth.on .pg-im{box-shadow:0 0 0 3px var(--panel),0 0 0 5px var(--accent-tx)}
+.pth .pg:focus-visible{outline:none}.pth .pg:focus-visible .pg-im{outline:3px solid var(--accent-tx);outline-offset:3px}
+.pp-row{height:44px;display:flex;align-items:center;justify-content:space-between}
+.pp-row span{padding-left:2px;font-size:var(--fs-cap);font-weight:500;color:var(--tx2);font-variant-numeric:tabular-nums}
+.pth.on .pp-row span{color:var(--accent-tx);font-weight:700}
+.pp-row .ib{color:var(--tx2)}
+.pth.drag{opacity:.45}
+.pth.drag .pg-im{transform:scale(1.04) rotate(-2deg)}
+/* лінія вставки 3 px під час перетягування */
+.pth.ins-b::before,.pth.ins-a::after{content:"";position:absolute;top:0;height:calc(100% - 44px);width:3px;border-radius:2px;background:var(--accent-tx)}
+.pth.ins-b::before{left:calc(var(--s-4) / -2 - 1.5px)}
+.pth.ins-a::after{right:calc(var(--s-4) / -2 - 1.5px)}
+.pp-ft{flex:none;display:flex;gap:var(--s-2);padding:var(--s-3) var(--s-4) var(--s-4);border-top:1px solid var(--bd2)}
+.btn-f{flex:1;min-width:0;height:44px;display:flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:var(--r-12);background:var(--fill);color:var(--tx);font:600 var(--fs-sm)/1 var(--font-body);white-space:nowrap;cursor:pointer}
+.btn-f span{overflow:hidden;text-overflow:ellipsis}
+.pp-ft .ib{background:var(--fill)}
+@media (hover:hover){.btn-f:hover,.pp-ft .ib:hover{background:var(--segon)}}
+.nv.ed.thl .pgnav,.nv.ed.thl .edtoast{left:var(--pages-w)}
+.tplrow{flex-wrap:wrap;gap:var(--s-2)}
+.mvin{flex:1;min-width:0}.mvin .pin{text-align:center;margin:0;font-variant-numeric:tabular-nums}
+
+/* ----- виділений об'єкт (картинка / стрічка) ----- */
+.itfr{position:absolute;z-index:3;box-sizing:border-box;outline:1.5px dashed var(--sel);outline-offset:4px;cursor:move;touch-action:none;transform-origin:50% 50%}
+.itfr.tape{outline-offset:6px}
+.itfr .selh i{border-color:var(--sel)}
+.seldot.on{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--tx)}
+.selb.ico{width:44px;padding:0;justify-content:center}
+
+/* ----- кнопка «Відкрити всі (N)» у .pgnav (8) ----- */
+.pgnav .tpa{height:44px;display:flex;align-items:center;gap:6px;padding:0 14px 0 10px;border:0;border-radius:999px;background:var(--fill);color:var(--tx);font:600 var(--fs-cap)/1 var(--font-body);margin-left:4px;cursor:pointer;white-space:nowrap}
+@media (hover:hover){.pgnav .tpa:hover{background:var(--segon)}}
