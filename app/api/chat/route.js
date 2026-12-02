@@ -6,7 +6,7 @@ export const maxDuration = 60;
 const MODEL = process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5';
 
 // Глибина міркувань: швидкі режими (чат, швидке додавання) — low; тести й перевірка — medium.
-const EFFORT = { chat: 'low', parse: 'low', tutor: 'low', explain: 'low', quiz: 'medium', grade: 'medium' };
+const EFFORT = { chat: 'low', parse: 'low', tutor: 'low', explain: 'low', inline: 'low', quiz: 'medium', grade: 'medium' };
 
 // Підпис перед кожним зображенням (наприклад «с. 4»): m.imageLabels[i] відповідає m.images[i].
 const labelOf = (m, i) => (Array.isArray(m.imageLabels) && m.imageLabels[i] ? String(m.imageLabels[i]).slice(0, 80) : '');
@@ -250,6 +250,15 @@ function explainPrompt(ctx) {
   ].filter(Boolean).join('\n');
 }
 
+// Помічник прямо в редакторі (editor-ai-inline-spec 3): коротка відповідь по виділенню (знімок + текст з виділення).
+// Контракт JSON той самий, що й у чаті ({"reply":..}), бо запасні ШІ працюють у JSON-режимі.
+const inlinePrompt = [
+  'Ти Помічник у конспекті студента. Відповідай коротко, мовою інтерфейсу (українською), без вступів; для формул — LaTeX у $…$.',
+  'Користувач виділив фрагмент сторінки: він приходить зображенням із підписом «Виділене, с. N» і, якщо є, текстом «Текст з виділення». Спирайся насамперед на нього. Стрічки (суцільні кольорові смуги) закривають вміст — не вгадуй, що під ними.',
+  'Форматування відповіді: **жирний**, списки рядками «- », нумеровані «1. ». Без заголовків і таблиць. Не вигадуй фактів, яких немає у виділеному, якщо питання про нього.',
+  'Відповідай ТІЛЬКИ валідним JSON без markdown-обгортки: {"reply":"текст відповіді"}. Інших полів і дій не додавай.'
+].join('\n');
+
 const gradePrompt = 'Ти перевіряєш відкриті відповіді на тест. На вхід JSON-масив об’єктів {i,q,ref,user}, де ref це еталонна відповідь, а user відповідь людини. Відповідай ТІЛЬКИ валідним JSON: {"grades":[{"i":число,"score":від 0 до 1 (0.5 означає частково),"comment":"коротко, що вірно і чого бракує"}]}. Оцінюй за змістом, а не за формулюванням. Порожня відповідь це 0. Коментарі українською.';
 
 export async function POST(req) {
@@ -267,7 +276,7 @@ export async function POST(req) {
     return Response.json({ error: unavailable, detail, code: 'no_ai' }, { status: 502 });
   }
   const LANG_DE = '\n\nМОВА (найважливіше): усі тексти для користувача (поле reply, пояснення, назви задач і подій, питання та відповіді тестів, картки) пиши НІМЕЦЬКОЮ мовою (Deutsch), з правильною німецькою граматикою. Ключі JSON і службові значення (type, area, repeat, kind, template тощо) залишай точно за специфікацією. Питання тесту пиши мовою теми матеріалу (наприклад, англійською для англійської граматики), а пояснення до відповідей німецькою. Назви днів тижня й місяців німецькі.';
-  const base = mode === 'quiz' ? quizPrompt(ctx) : mode === 'grade' ? gradePrompt : mode === 'explain' ? explainPrompt(ctx) : mode === 'tutor' ? tutorPrompt(ctx) : appPrompt(ctx, mode === 'parse');
+  const base = mode === 'quiz' ? quizPrompt(ctx) : mode === 'grade' ? gradePrompt : mode === 'inline' ? inlinePrompt : mode === 'explain' ? explainPrompt(ctx) : mode === 'tutor' ? tutorPrompt(ctx) : appPrompt(ctx, mode === 'parse');
   const system = de ? base + LANG_DE : base;
   if (!messages.some(m => m && m.role === 'user' && (String(m.text || '').trim() || (m.images || []).length))) {
     return Response.json({ error: (de ? 'Leere Anfrage.' : 'Порожній запит.') }, { status: 400 });
@@ -275,7 +284,8 @@ export async function POST(req) {
   const errs = [];
   for (const name of order) {
     const res = await PROVIDERS[name].run(system, messages, mode);
-    if (res.ok) return Response.json({ text: res.text });
+    // ai — хто відповів (для примітки «Відповідає запасний ШІ» в редакторі); старі клієнти поле ігнорують
+    if (res.ok) return Response.json({ text: res.text, ai: name, fb: name !== 'claude' });
     errs.push(name + ': ' + res.err);
   }
   console.error('[api/chat]', errs.join(' | '));

@@ -5,7 +5,8 @@ import { Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { newDoc, newId, folderPath, fitMode, defaultZoomMode, descendants, breadcrumb } from './lib';
 import { t as tr, loc, plural } from './i18n';
-import { drawStroke, renderPage, drawSeg, pressureOf, synthPressure, rulerSnap, rulerProject, hitStroke, splitStroke, nearlyStraight, isHl, PENS, PRESSURE_NIBS, SHAPES, strokeBox, boxOf, xformStroke, lassoPick, TEXT_FONT } from './draw';
+import { drawStroke, renderPage, drawSeg, pressureOf, synthPressure, rulerSnap, rulerProject, hitStroke, splitStroke, nearlyStraight, isHl, PENS, PRESSURE_NIBS, SHAPES, strokeBox, boxOf, xformStroke, lassoPick, TEXT_FONT, TAPES, tapeEdge, itemsOf, newItemId, preloadItems, itemAt, itemBox, drawItem, rotStroke, rotItem, xformItem, itemInPoly, txPick, rotPt } from './draw';
+import InlineAI, { mdPlain } from './aiinline';
 import { scFind, inField, composing, oneKeysOn, tapUndoOn, TAP_KEY, withKey, scById, keyLabel } from './shortcuts';
 // відносна яскравість і контраст WCAG (для обвідки hover-прев'ю пера на білому аркуші, a11y #26)
 const lum = c => { const m = /^#?([0-9a-f]{6})$/i.exec(String(c || '')); if (!m) return 0; const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255].map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0); };
@@ -83,6 +84,7 @@ export async function docPageImages(id, nums, max = 1600, q = 0.7, crop, doc) {
   for (const n of (nums || []).slice(0, 4)) {
     const p = d.pages[n - 1]; if (!p) continue;
     const im = p.img ? await loadImg(p.img).catch(() => null) : null;
+    await preloadItems(p);
     const cr = crop && crop.w > 0 && crop.h > 0 ? cropBox(crop, p) : null;
     const W = cr ? cr.w : p.w, H = cr ? cr.h : p.h;
     const sc = Math.min(cr ? 2 : 1, max / Math.max(W, H));
@@ -160,6 +162,8 @@ const EI = {
   plus: <path d="M12 5v14M5 12h14" />,
   trash: <><path d="M5 7h14M10 7V4h4v3" /><path d="M7 7l1 13h8l1-13" /></>,
   left: <path d="M15 5l-7 7 7 7" />,
+  up: <path d="M5 15l7-7 7 7" />,
+  down: <path d="M5 9l7 7 7-7" />,
   right: <path d="M9 5l7 7-7 7" />,
   ruler: <><path d="M3 16L16 3l5 5L8 21z" /><path d="M7 12l2.5 2.5M10 9l2 2M13 6l2.5 2.5" /></>,
   arrow: <><path d="M5 19L19 5" /><path d="M10 5h9v9" /></>,
@@ -187,19 +191,75 @@ Object.assign(EI, {
   chevD: <path d="M7 10l5 5 5-5" />,
   swap: <><path d="M4 8h13l-3.5-3.5" /><path d="M20 16H7l3.5 3.5" /></>,
 });
+// Редактор v2 (editor-v2-spec 11): вкладки, рядок документа, плаваюча панель інструментів
+Object.assign(EI, {
+  library: <><path d="M4.5 4h3.5v16H4.5zM10 4h3.5v16H10z" /><path d="M15.8 5.1l3.3-.8 3.4 15.1-3.3.8z" /></>,
+  tabs: <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M3.5 9h17M10 4.5V9" /></>,
+  image: <><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="M4 17.5l5-4.5 3.5 3 2.5-2 5 4" /></>,
+  tape: <><path d="M3.2 10.4l16.4-4.4 1.3 4.8-16.4 4.4z" /><path d="M7.5 9.2l1.3 4.8M11.8 8.1l1.3 4.8M16.1 6.9l1.3 4.8" /><path d="M6 19.5h12" /></>,
+  paper: <><rect x="5" y="3" width="14" height="18" rx="1.5" /><path d="M8 8h8M8 12h8M8 16h5" /></>,
+  grip: <><circle cx="9" cy="6" r="1.2" /><circle cx="15" cy="6" r="1.2" /><circle cx="9" cy="12" r="1.2" /><circle cx="15" cy="12" r="1.2" /><circle cx="9" cy="18" r="1.2" /><circle cx="15" cy="18" r="1.2" /></>,
+  notebook: <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M9 3v18M12.5 8h3.5" /></>,
+  pdf: <><path d="M6 3h8l5 5v13H6z" /><path d="M14 3v5h5" /><path d="M9 13h6M9 17h4" /></>,
+  board: <><rect x="3" y="4" width="18" height="12.5" rx="1.5" /><path d="M8 20.5l4-4 4 4" /></>,
+  toolsMore: <><circle cx="7" cy="7" r="2.5" /><rect x="14.5" y="4.5" width="5" height="5" rx="1" /><path d="M4.5 19.5l2.5-5 2.5 5z" /><path d="M14.5 17h5M17 14.5v5" /></>,
+  barCollapse: <path d="M3 12h6M15 12h6M6 9l3 3-3 3M18 9l-3 3 3 3" />,
+  barExpand: <path d="M9 12H3M21 12h-6M6 9l-3 3 3 3M18 9l3 3-3 3" />,
+  dockTop: <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M7.5 8.5h9" /></>,
+  dockBottom: <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M7.5 15.5h9" /></>,
+  dockLeft: <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M7.5 8.5v7" /></>,
+  dockRight: <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M16.5 8.5v7" /></>,
+  insBefore: <><rect x="6" y="10" width="12" height="11" rx="1.5" /><path d="M12 2.5v5M9.5 5h5" /></>,
+  insAfter: <><rect x="6" y="3" width="12" height="11" rx="1.5" /><path d="M12 16.5v5M9.5 19h5" /></>,
+  move: <path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4" />,
+  eye: <><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.8" /></>,
+  camera: <><path d="M3.5 8.5A1.5 1.5 0 0 1 5 7h2.5l1.5-2.5h6L16.5 7H19a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z" /><circle cx="12" cy="13" r="3.5" /></>,
+  gallery: <><rect x="6.5" y="3.5" width="14" height="14" rx="2" /><path d="M3.5 7v11.5a2 2 0 0 0 2 2H17" /><path d="M8 15l3.5-3.5 2.5 2.5 2-2 3 3" /></>,
+  folder: <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" />,
+  lassoR: <><rect x="3.5" y="4" width="17" height="12" rx="1.5" strokeDasharray="3.2 2.6" /><path d="M8.6 16c-1.4 1.3-1.3 2.9.2 3.7 1.3.7 1.2 2-.3 2.7" /></>,
+  rot: <><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" /><path d="M19.5 4v4.5H15" /></>,
+  cut: <><circle cx="6.5" cy="17.5" r="2.5" /><circle cx="17.5" cy="17.5" r="2.5" /><path d="M8.3 15.7L18 4M15.7 15.7L6 4" /></>,
+  alt: <><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="M7 15h6M7 11h10" /></>,
+  back: <><path d="M5 9h10v10H5z" /><path d="M9 5h10v10" strokeDasharray="2.5 2.2" /></>,
+});
 // Інструменти тулбара (лінійка — у контекстному ряду, поруч із кольорами й товщиною)
-const TOOLS = ['pen', 'pencil', 'marker', 'hl', 'eraser', 'lasso', 'shape', 'text', 'hand'];
+const TOOLS = ['pen', 'pencil', 'marker', 'hl', 'eraser', 'lasso', 'shape', 'text', 'tape', 'hand'];
 const DRAW = ['pen', 'pencil', 'marker', 'hl'];
-const TOOLN = { pen: 'Ручка', pencil: 'Олівець', marker: 'Маркер', hl: 'Виділювач', eraser: 'Гумка', lasso: 'Ласо', shape: 'Фігури', text: 'Текст', ruler: 'Лінійка', hand: 'Рука' };
+// Плаваюча панель (editor-v2-spec 4.2): «Рука» — у «Ще» і на пробілі, не в панелі. «Зображення» — разова дія (меню), не липкий інструмент.
+// IT — Зображення + Стрічка: на Т4 ідуть в окремий слот (x-its), на Т6 і на телефоні — разом із RARE у слот «Ще інструменти».
+const TB_TOOLS = ['pen', 'pencil', 'marker', 'hl', 'eraser', 'lasso', 'shape', 'text', 'image', 'tape'];
+const RARE = ['pencil', 'marker', 'shape', 'text'];
+const IT = ['image', 'tape'];
+const PH_TOOLS = ['pen', 'hl', 'eraser', 'lasso'];
+const EDGES = ['top', 'bottom', 'left', 'right'];
+const EDGEN = { top: 'Зверху', bottom: 'Знизу', left: 'Ліворуч', right: 'Праворуч' };
+const EDGEI = { top: 'dockTop', bottom: 'dockBottom', left: 'dockLeft', right: 'dockRight' };
+const EDGE_KEY = { ArrowUp: 'top', ArrowDown: 'bottom', ArrowLeft: 'left', ArrowRight: 'right' };
+// localStorage['helper-toolbar'] = { v:1, ipad:{ portrait:{edge,collapsed}, landscape:{edge,collapsed} } } (4.5); телефон не зберігає
+const TB_KEY = 'helper-toolbar';
+function loadTb() {
+  const d = { v: 1, ipad: { portrait: { edge: 'top', collapsed: false }, landscape: { edge: 'top', collapsed: false } } };
+  try {
+    const s = JSON.parse(localStorage.getItem(TB_KEY) || 'null');
+    if (s && s.v === 1 && s.ipad) for (const o of ['portrait', 'landscape']) { const x = s.ipad[o]; if (x && EDGES.includes(x.edge)) d.ipad[o] = { edge: x.edge, collapsed: !!x.collapsed }; }
+  } catch (e) {}
+  return d;
+}
+// Історія скасування кожної вкладки живе лише в пам'яті (editor-v2-spec 2.4): редактор перемонтовується при перемиканні вкладки
+const HIST = new Map();
+const TABS_KEY = 'helper-tabs';
+const TAB_MAX = 8; // гіпотеза (editor-v2-spec 2.3): перевірити замір пам'яті на 3 / 5 / 8 вкладках
+const docIcon = t => (t === 'pdf' ? 'pdf' : t === 'board' ? 'board' : t === 'notebook' ? 'notebook' : t === 'photo' || t === 'scan' ? 'image' : 'paper');
+const TOOLN = { pen: 'Ручка', pencil: 'Олівець', marker: 'Маркер', hl: 'Виділювач', eraser: 'Гумка', lasso: 'Ласо', shape: 'Фігури', text: 'Текст', ruler: 'Лінійка', hand: 'Рука', image: 'Зображення', tape: 'Стрічка' };
 const NIBN = { ball: 'Кулькова', fountain: 'Перова', fineliner: 'Лайнер', brush: 'Пензель', calli: 'Каліграфія', pencil: 'Олівець', felt: 'Фломастер', chisel: 'Маркер' };
 const SHAPEN = { line: 'Лінія', arrow: 'Стрілка', rect: 'Рамка', oval: 'Овал', triangle: 'Трикутник' };
 // Кольори чорнила — дані документа, не токени інтерфейсу
 const INK = [['#1c1c1e', 'Чорний'], ['#5b5f66', 'Графітовий'], ['#8e8e93', 'Сірий'], ['#ffffff', 'Білий'], ['#7a4a2a', 'Коричневий'], ['#8b1e3f', 'Бордовий'], ['#e5322d', 'Червоний'], ['#f28c28', 'Помаранчевий'],
   ['#f5c400', 'Жовтий'], ['#2f9e44', 'Зелений'], ['#0ca5a0', 'Бірюзовий'], ['#2b9be0', 'Блакитний'], ['#1f5fd6', 'Синій'], ['#1e2a78', 'Темно-синій'], ['#7b3fc4', 'Фіолетовий'], ['#e0408a', 'Рожевий']];
 const HL_INK = [['#ffe066', 'Жовтий'], ['#ffc58a', 'Персиковий'], ['#ffb3c7', 'Рожевий'], ['#d0b8ff', 'Бузковий'], ['#9fd8ff', 'Блакитний'], ['#a5f3b5', 'Зелений'], ['#b0f0e8', 'М’ятний'], ['#d9d9d9', 'Сірий']];
-const colorName = c => { const x = INK.concat(HL_INK).find(y => y[0] === String(c).toLowerCase()); return x ? tr(x[1]) : String(c); };
+const colorName = c => { const x = INK.concat(HL_INK, TAPES.map(t => [t[0].toLowerCase(), t[2]])).find(y => y[0] === String(c).toLowerCase()); return x ? tr(x[1]) : String(c); };
 // Три швидкі товщини для кожного типу пера (середня — за замовчуванням)
-const WSETS = { ball: [2.5, 4, 6], fountain: [4, 6, 9], fineliner: [1.5, 2.5, 4], brush: [8, 12, 18], calli: [6, 9, 13], pencil: [3, 5, 8], felt: [5, 7, 10], chisel: [10, 14, 20], hl: [14, 22, 32], shape: [2, 4, 7] };
+const WSETS = { ball: [2.5, 4, 6], fountain: [4, 6, 9], fineliner: [1.5, 2.5, 4], brush: [8, 12, 18], calli: [6, 9, 13], pencil: [3, 5, 8], felt: [5, 7, 10], chisel: [10, 14, 20], hl: [14, 22, 32], shape: [2, 4, 7], tape: [16, 28, 44] };
 const WN = ['Тонка', 'Середня', 'Товста'];
 const TOOLCFG = {
   pen: { nibs: ['ball', 'fountain', 'fineliner', 'brush', 'calli'], nib: 'ball', favs: ['#1c1c1e', '#1f5fd6', '#e5322d'], op: 1 },
@@ -208,6 +268,8 @@ const TOOLCFG = {
   hl: { nibs: ['hl'], nib: 'hl', favs: ['#ffe066', '#a5f3b5', '#ffb3c7'], op: 0.4, straight: false },
   shape: { nibs: ['shape'], nib: 'shape', favs: ['#1c1c1e', '#1f5fd6', '#e5322d'], op: 1 },
   text: { nibs: ['text'], nib: 'text', favs: ['#1c1c1e', '#1f5fd6', '#e5322d'], op: 1 },
+  // стрічка: 3 кольори — дані документа (editor-v2-spec 8), товщина 16 / 28 / 44 px сторінки
+  tape: { nibs: ['tape'], nib: 'tape', favs: TAPES.map(t => t[0]), op: 1, fixed: true },
 };
 const ER_SIZES = [12, 28, 56];
 // Останній вибір кожного інструмента — у localStorage['helper-pens'] (тип пера, 3 улюблені кольори, слот, товщини, прозорість)
@@ -224,6 +286,7 @@ function loadPens() {
       d[k] = m;
     }
   } catch (e) {}
+  d.tape.favs = TAPES.map(t => t[0]);
   return d;
 }
 const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
@@ -231,7 +294,9 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 
 function EIcon({ n, size = 22 }) { return <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{EI[n]}</svg>; }
 // kbd — підказка клавіші в title («Ручка · P») і aria-keyshortcuts (з реєстру shortcuts.js)
-function IB({ n, label, on, onClick, disabled, pressed, kbd, kbdAria, popup, expanded }) { return <button className={'ib' + (on ? ' on' : '')} onClick={onClick} aria-label={label} title={kbd || label} aria-keyshortcuts={kbdAria} disabled={disabled} aria-pressed={pressed} aria-haspopup={popup} aria-expanded={popup ? !!expanded : undefined}><EIcon n={n} /></button>; }
+// type="button": IB всередині <form> (поповер «Перемістити сторінку») інакше надсилав форму (a11y S5).
+// soft — «м'яко вимкнена»: aria-disabled без disabled, щоб фокус не злітав із кнопки на межі діапазону; dk — data-k для повернення фокуса
+function IB({ n, label, on, onClick, disabled, soft, pressed, kbd, kbdAria, popup, expanded, cls, dk, desc }) { return <button type="button" className={'ib' + (on ? ' on' : '') + (cls ? ' ' + cls : '') + (soft ? ' dis' : '')} onClick={soft ? undefined : onClick} aria-label={label} title={kbd || label} aria-keyshortcuts={kbdAria} disabled={disabled} aria-disabled={soft ? 'true' : undefined} aria-pressed={pressed} aria-haspopup={popup} aria-expanded={popup ? !!expanded : undefined} aria-describedby={desc} data-k={dk}><EIcon n={n} /></button>; }
 // ===== Жести на холсті (ipad-interactions 1.2): пороги в одному місці, щоб підлаштувати після тесту на пристрої =====
 // Значення — у CSS-пікселях екрана і мілісекундах.
 const GESTURE = {
@@ -249,6 +314,8 @@ const GESTURE = {
 };
 const reduceMotion = () => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const TOOL_SC = { pen: 'pen', pencil: 'pencil', hl: 'hl', eraser: 'eraser', lasso: 'lasso', shape: 'shape', text: 'text' };
+const TPLS = ['blank', 'lined', 'grid', 'dots'];
+const TPLN = { blank: 'Чиста', lined: 'У лінійку', grid: 'Клітинка', dots: 'Крапки' };
 const TEXT_S = 44, TEXT_PAD = 12; // кегль тексту на сторінці (як раніше) і внутрішній відступ поля (Scribble пише трохи ширше за поле)
 // hex → rgba з прозорістю; світлі кольори (жовтий, білий) дають темну обвідку прев'ю, щоб його було видно на білому аркуші
 const hexRgb = c => { const m = /^#?([0-9a-f]{6})$/i.exec(String(c || '')); if (!m) return [28, 28, 30]; const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
@@ -267,10 +334,13 @@ function textBaseline(fs) {
 // кожен штрих не перемальовував усі мініатюри заново.
 // w — ширина мініатюри в пікселях: 90 для нижньої стрічки телефона, 192 для колонки мініатюр iPad (96 CSS px × 2).
 const STRIP = new WeakMap();
+const TH_W = 216; // мініатюра панелі сторінок: 108 CSS px × 2
+const thumbOf = p => (STRIP.get(p) || {})[TH_W];
 async function stripThumb(p, w = 90) {
   let hits = STRIP.get(p); if (!hits) { hits = {}; STRIP.set(p, hits); }
   if (hits[w]) return hits[w];
   const im = p.img ? await loadImg(p.img).catch(() => null) : null;
+  await preloadItems(p);
   const c = document.createElement('canvas'); c.width = w; c.height = Math.round(w * p.h / p.w);
   const g = c.getContext('2d'); g.scale(w / p.w, w / p.w); renderPage(g, p, im);
   const url = c.toDataURL('image/jpeg', w > 90 ? 0.6 : 0.5); hits[w] = url; return url;
@@ -278,16 +348,20 @@ async function stripThumb(p, w = 90) {
 async function makeThumb(d) {
   const p = d.pages[0]; if (!p) return '';
   const im = p.img ? await loadImg(p.img).catch(() => null) : null;
+  await preloadItems(p);
   const c = document.createElement('canvas'); c.width = 240; c.height = Math.round(240 * p.h / p.w);
   const g = c.getContext('2d'); g.scale(240 / p.w, 240 / p.w); renderPage(g, p, im);
   return c.toDataURL('image/jpeg', 0.6);
 }
 
 const isLand = () => typeof window !== 'undefined' && window.innerWidth > window.innerHeight;
-function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump }) {
+// tabs — вкладки (editor-v2-spec 2): { list:[{id,title,type}], recent, onSwitch, onClose, onCloseOthers, onCloseRight, onMove, onShow, onOpen };
+// tabSt — збережений стан вкладки { page, tool, zoom }; onTabSt — повідомлення про його зміну; notice — тост від Матеріалів
+// (закрито вкладку тощо); apiRef.current.leave() — зберегти документ перед перемиканням вкладки.
+function Editor({ doc, onSave, onClose, onAsk, aiCall, aiOn, onAiClose, startPage, jump, tabs, tabSt, onTabSt, notice, apiRef }) {
   const [d, setD] = useState(doc);
   const [pi, setPi] = useState(() => Math.max(0, Math.min(doc.pages.length - 1, (Number(startPage) || 1) - 1)));
-  const [tool, setTool] = useState(() => { const t = lsGet('helper-tool'); return TOOLS.includes(t) && t !== 'hand' ? t : 'pen'; });
+  const [tool, setTool] = useState(() => { const t = (tabSt && tabSt.tool) || lsGet('helper-tool'); return TOOLS.includes(t) && t !== 'hand' ? t : 'pen'; });
   const [pens, setPens] = useState(loadPens);
   const [shape, setShape] = useState('line');
   const [ruler, setRuler] = useState({ on: false, x: 200, y: 400, a: 0, len: 700 });
@@ -298,7 +372,7 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
   // тост: рядок або { text, act: { label, run }, ms, kind, n, hold } — з кнопкою дії (ipad-interactions 1.7)
   const [toast, setToast] = useState(null);
   // zoom — множник щипка/кнопок −/+ відносно режиму масштабу (zmode); box — доступна область холста без поля навколо сторінки
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(() => { const z = tabSt && +tabSt.zoom; return z > 0.2 && z <= 5 ? z : 1; });
   const [box, setBox] = useState(null);
   const [land, setLand] = useState(isLand);
   const zKey = 'helper-zm:' + doc.id + ':' + (land ? 'l' : 'p');
@@ -306,26 +380,41 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
   const [tick, setTick] = useState(0);
   const [tin, setTin] = useState(null);
   const [strip, setStrip] = useState(false);
-  // Колонка мініатюр (ipad-layout-spec 7.5, I9): ширина редактора ≥900 — колонка 132 зліва, стан запам'ятовується;
-  // 560–899 — та сама колонка поверх холста, закривається дотиком до холста; <560 — нижня стрічка (strip), як було.
+  // Панель сторінок (editor-v2-spec 6): ширина редактора ≥1200 — закріплена зліва 264, стан запам'ятовується;
+  // 560–1199 — та сама панель поверх холста, закривається дотиком до холста або Esc; <560 — нижній лист, сітка 3 колонки.
   const edRef = useRef(null);
   const [edW, setEdW] = useState(() => (typeof window === 'undefined' ? 0 : window.innerWidth));
   const [thCol, setThCol] = useState(() => lsGet('helper-thumbs') !== '0');
   const [thOver, setThOver] = useState(false);
-  const tmode = edW >= 900 ? 'col' : edW >= 560 ? 'over' : 'strip';
+  const tmode = edW >= 1200 ? 'col' : edW >= 560 ? 'over' : 'strip';
   const thVis = tmode === 'col' ? thCol : tmode === 'over' ? thOver : strip;
   const togThumbs = () => {
-    if (tmode === 'col') { const v = !thCol; setThCol(v); lsSet('helper-thumbs', v ? '1' : '0'); }
-    else if (tmode === 'over') setThOver(!thOver);
-    else setStrip(!strip);
+    if (tmode === 'col') { const v = !thCol; setThCol(v); lsSet('helper-thumbs', v ? '1' : '0'); return; }
+    const open = tmode === 'over' ? !thOver : !strip;
+    if (!open) { closePP(); return; }
+    if (tmode === 'over') setThOver(true); else setStrip(true);
+    // S6: панель поверх / нижній лист відкривається з фокусом на поточній мініатюрі
+    setTimeout(() => { const el = edRef.current && edRef.current.querySelector('.pp .pth.on .pg'); if (el) el.focus({ preventScroll: true }); }, 60);
   };
   const [pop, setPop] = useState(null);
   const [popPos, setPopPos] = useState(null);
   const barRef = useRef(null), holdT = useRef(null), stxt = useRef(null), popSrc = useRef(null), downBtn = useRef(null);
   const [thumbs, setThumbs] = useState([]);
   const [exp, setExp] = useState(false);
-  const cvRef = useRef(null), boxRef = useRef(null), imgRef = useRef(null), cur = useRef(null), hist = useRef([]), redo = useRef([]), dRef = useRef(d), piRef = useRef(0), saved = useRef(doc.pages), touches = useRef(new Map()), gest = useRef(null);
+  // Єдина історія документа (editor-v2-spec 0.2, 6, 7, 8): крок = знімок масиву сторінок до дії { pi, pages, pa }.
+  // Сторінки незмінні (кожна дія створює нову сторінку / новий масив), тож знімок — лише масив посилань, без копій штрихів.
+  // pi — куди повернутися після скасування, pa — сторінка після самої дії (для «Повторити»). Історія вкладки живе в HIST (у пам'яті).
+  const h0 = HIST.get(doc.id), hOk = !!(h0 && h0.v === 2);
+  const cvRef = useRef(null), boxRef = useRef(null), imgRef = useRef(null), cur = useRef(null), hist = useRef(hOk ? h0.hist : []), redo = useRef(hOk ? h0.redo : []), dRef = useRef(d), piRef = useRef(0), saved = useRef(doc.pages), touches = useRef(new Map()), gest = useRef(null);
   dRef.current = d; piRef.current = pi;
+  useEffect(() => () => { HIST.set(doc.id, { v: 2, hist: hist.current, redo: redo.current }); }, []);
+  const H_MAX = 80;
+  // записати крок: pages — масив сторінок ДО дії (за замовчуванням поточний), p0 — сторінка до дії, pa — після
+  const pushHist = (pages, p0, pa) => {
+    const at = piRef.current, e = { pi: p0 == null ? at : p0, pages: pages || dRef.current.pages, pa: pa == null ? at : pa };
+    hist.current.push(e); if (hist.current.length > H_MAX) hist.current.shift(); redo.current = [];
+    return e;
+  };
   // жести пальців: tg — поточний «кандидат у тап» { t0, maxN, starts, moved, late, xf, off }; penUntil — до цього моменту дотики = долоня;
   // ignored — пальці, які не беруть участі (долоня, другий палець під час довгого штриха, смуга системних жестів);
   // curMeta — хто і коли почав поточний штрих пальцем (для «молодого штриха»); focal — точка сторінки під пальцями при зумі
@@ -341,6 +430,14 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
   const spaceTool = useRef(null), prevDraw = useRef('pen'), gRef = useRef(null);
   const page = d.pages[pi];
   const setPage = np => setD(o => ({ ...o, pages: o.pages.map((q, i) => i === pi ? np : q) }));
+  // Стрічки: відкриті — лише в цьому сеансі (не зберігаються, editor-v2-spec 8); у PDF і мініатюрах завжди закриті
+  const [openT, setOpenT] = useState(() => new Set());
+  const openRef = useRef(openT); openRef.current = openT;
+  const onImgLoad = useRef(null); if (!onImgLoad.current) onImgLoad.current = () => setTick(t => t + 1);
+  const rp = (g, p, extra, o) => renderPage(g, p, imgRef.current, extra, { open: openRef.current, onLoad: onImgLoad.current, ...o });
+  const its = itemsOf(page);
+  // зміна об'єктів поточної сторінки — один крок історії
+  const setItems = (items, msg) => { pushHist(); setPage({ ...page, items }); if (msg) say(msg); };
 
   // поточні налаштування інструмента
   // для гумки й руки кольори/товщина беруться з останнього інструмента, що малює
@@ -357,7 +454,8 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
   const setWi = i => upd(ctool, { wi: { ...tc.wi, [nib]: i } });
   const setWv = v => { const s = [...wset]; s[wi] = v; upd(ctool, { w: { ...tc.w, [nib]: s } }); };
   const togglePenOnly = () => { const v = !penOnly; setPenOnly(v); lsSet('helper-penonly', v ? '1' : '0'); };
-  useEffect(() => { if (!toast || toast.hold) return; const t = setTimeout(() => setToast(null), toast.ms || 4500); return () => clearTimeout(t); }, [toast]);
+  // тост із кнопкою дії при роботі з клавіатури живе вдвічі довше: до «Повернути» треба дійти Tab-ом (a11y m5)
+  useEffect(() => { if (!toast || toast.hold) return; const t = setTimeout(() => setToast(null), (toast.ms || 4500) * (toast.act && lastKey.current ? 2 : 1)); return () => clearTimeout(t); }, [toast]);
   // тост озвучується один раз через постійну live-область редактора (a11y #15): keyHint більше не дублює say()
   const toastTxt = toast ? (typeof toast === 'string' ? toast : toast.text) : '';
   useEffect(() => { if (toastTxt) say(toastTxt + (toast && toast.act ? '. ' + toast.act.label : '')); }, [toastTxt]);
@@ -380,8 +478,10 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
       // Помічника, поворот і Split View «витягували» сторінку в даних, а PDF виходив зі сторінками різної довжини.
       // setD сюди не повертати: замикання ResizeObserver тримає стару `page`, і запис у документ звідси вже губив штрихи.
       // Тут — лише розмір області (поле навколо сторінки задає CSS: padding .edbox, на телефоні 0).
-      const pad = parseFloat(getComputedStyle(el).paddingLeft) || 0;
-      const W = el.clientWidth - 2 * pad, H = el.clientHeight - 2 * pad; if (W <= 0 || H <= 0) return;
+      // поле може бути несиметричним: сторона закріпленої панелі інструментів отримує відступ 80/84 (editor-v2-spec 4.1)
+      const cs = getComputedStyle(el), pl = parseFloat(cs.paddingLeft) || 0, pr = parseFloat(cs.paddingRight) || 0, pt = parseFloat(cs.paddingTop) || 0, pb = parseFloat(cs.paddingBottom) || 0;
+      const pad = pl;
+      const W = el.clientWidth - pl - pr, H = el.clientHeight - pt - pb; if (W <= 0 || H <= 0) return;
       const cw = el.clientWidth;
       setBox(b => (b && b.W === W && b.H === H && b.pad === pad && b.cw === cw ? b : { W, H, pad, cw }));
       setLand(isLand());
@@ -422,9 +522,7 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
   // контекст холста з перетворенням «сторінка → буфер» (після зміни width/height стан контексту скидається, тож ставимо щоразу)
   const g2d = () => { const g = cvRef.current.getContext('2d'); g.setTransform(kRef.current.x, 0, 0, kRef.current.y, 0, 0); return g; };
   const ZN = { width: 'По ширині', page: 'Сторінка цілком', '100': '100%' };
-  const zLabel = zoom === 1 ? (zmode === 'page' ? tr("Сторінка") : tr(ZN[zmode])) : zPct + '%';
-  // ширина редактора ≥560 — два ряди з групами; інакше — телефонний ряд (порядок у DOM = порядок на екрані, для фокуса й VoiceOver)
-  const wideBar = box ? box.cw >= 560 : typeof window !== 'undefined' && window.innerWidth >= 560;
+  const zLabel = zPct + '%'; // D13: кнопка показує відсоток, режим — у поповері
   useEffect(() => {
     let off = false;
     if (!page.img) { imgRef.current = null; setTick(t => t + 1); return; }
@@ -434,7 +532,7 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
   // текст, який зараз редагується в полі, на canvas не малюємо (інакше він двоїться)
   const tinEdit = tin && tin.edit;
   // useLayoutEffect: після зміни розміру буфера (D3) холст очищується — перемальовуємо до кадру, без білого блимання
-  useLayoutEffect(() => { const cv = cvRef.current; if (cv) renderPage(g2d(), tinEdit ? { ...page, strokes: page.strokes.filter(s => s !== tinEdit) } : page, imgRef.current); }, [d, pi, tick, tinEdit, bufW, bufH]);
+  useLayoutEffect(() => { const cv = cvRef.current; if (cv) rp(g2d(), tinEdit ? { ...page, strokes: page.strokes.filter(s => s !== tinEdit) } : page); }, [d, pi, tick, tinEdit, bufW, bufH, openT]);
   // iPad + Apple Pencil: Safari сам перехоплює дотик пера (виділення тексту, лупа, Scribble, прокрутка)
   // і шле pointercancel — лінія обривається або не з'являється зовсім. touch-action:none цього не зупиняє,
   // потрібні нативні НЕпасивні touchstart/touchmove з preventDefault (React вішає їх пасивними).
@@ -460,30 +558,123 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
   useEffect(() => { const t = setTimeout(() => { flush().catch(() => {}); }, 1500); return () => clearTimeout(t); }, [d]);
   useEffect(() => {
     if (!thVis) return; let off = false;
-    const w = tmode === 'strip' ? 90 : 192;
+    // мініатюри кешуються за об'єктом сторінки (STRIP), тож після перестановки / вставки малюються лише нові сторінки;
+    // спершу поточна і сусідні — щоб після дії панель оновилася там, куди дивляться
+    const ps = d.pages, order = ps.map((_, i) => i).sort((a, b) => Math.abs(a - pi) - Math.abs(b - pi));
     (async () => {
-      const out = [];
-      for (const p of d.pages) { if (off) return; out.push(await stripThumb(p, w)); }
-      if (!off) setThumbs(out);
+      let n = 0;
+      for (const i of order) { if (off) return; const p = ps[i], had = STRIP.get(p) && STRIP.get(p)[TH_W]; await stripThumb(p, TH_W); if (!had && ++n % 4 === 0 && !off) setThumbs([]); }
+      if (!off) setThumbs([]);
     })();
     return () => { off = true; };
-  }, [thVis, tmode === 'strip', d.pages]);
+  }, [thVis, d.pages]);
   useEffect(() => {
     const el = edRef.current; if (!el) return;
     const f = () => setEdW(el.clientWidth);
     f(); const ro = new ResizeObserver(f); ro.observe(el); return () => ro.disconnect();
   }, []);
+  // ===== Плаваюча панель інструментів (editor-v2-spec 4) =====
+  // Положення — окремо для портрета й альбому, спільне для всіх вкладок; телефон (<560) — завжди знизу, без перетягування.
+  const phone = edW > 0 && edW < 560;
+  const [tbAll, setTbAll] = useState(loadTb);
+  const [phCol, setPhCol] = useState(false);
+  const ori = land ? 'landscape' : 'portrait';
+  const tb = phone ? { edge: 'bottom', collapsed: phCol } : tbAll.ipad[ori];
+  const tbV = tb.edge === 'left' || tb.edge === 'right';
+  const deskRef = useRef(null), ftbRef = useRef(null), gripSt = useRef(null), flipFrom = useRef(null);
+  const [desk, setDesk] = useState({ w: 0, h: 0 });
+  const [tbDrag, setTbDrag] = useState(null); // { hot: край, до якого прилипне панель }
+  const [tbTick, setTbTick] = useState(0);
+  useEffect(() => {
+    const el = deskRef.current; if (!el) return;
+    const f = () => setDesk(o => (o.w === el.clientWidth && o.h === el.clientHeight ? o : { w: el.clientWidth, h: el.clientHeight }));
+    f(); const ro = new ResizeObserver(f); ro.observe(el); return () => ro.disconnect();
+  }, []);
+  const setTb = (patch, flip = true) => {
+    if (flip && ftbRef.current) flipFrom.current = ftbRef.current.getBoundingClientRect();
+    if (phone) { if ('collapsed' in patch) setPhCol(!!patch.collapsed); return; }
+    setTbAll(a => { const n = { ...a, ipad: { ...a.ipad, [ori]: { ...a.ipad[ori], ...patch } } }; lsSet(TB_KEY, JSON.stringify(n)); return n; });
+  };
+  const dockTo = (e, flip = true) => { if (!EDGES.includes(e)) return; setTb({ edge: e, collapsed: false }, flip); say(tr("Панель закріплено") + ': ' + tr(EDGEN[e]).toLowerCase()); };
+  const togCollapse = () => { const v = !tb.collapsed; setTb({ collapsed: v }); say(v ? tr("Панель згорнуто") : tr("Панель розгорнуто")); };
+  // перенесення до зони: FLIP — панель їде зі старого місця на нове (--dur-3 --ease-enter), без руху при reduced motion
+  useLayoutEffect(() => {
+    const a = flipFrom.current, el = ftbRef.current; flipFrom.current = null;
+    if (!a || !el || reduceMotion()) return;
+    const b = el.getBoundingClientRect(), dx = a.left - b.left, dy = a.top - b.top;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+    el.style.transition = 'none'; el.style.translate = dx + 'px ' + dy + 'px';
+    void el.offsetWidth;
+    el.style.transition = 'translate var(--dur-3) var(--ease-enter)'; el.style.translate = '0px 0px';
+    const t = setTimeout(() => { el.style.transition = ''; el.style.translate = ''; }, 400);
+    return () => clearTimeout(t);
+  }, [tb.edge, tb.collapsed, tbTick]);
+  // Відступ столу під панель — лише коли сторінка інакше заходить під неї (4.1, 4.4). Рахуємо від поля 24 без відступу
+  // і без щипка (zoom), щоб відступ не «стрибав» під час масштабування і не залежав сам від себе.
+  const padSide = (() => {
+    if (phone) return 'b';
+    if (tb.collapsed || !desk.w) return '';
+    if (tb.edge === 'top') return 't';
+    const f0 = fitMode(page, desk.w - 48, desk.h - 48, zmode);
+    if (tb.edge === 'bottom') return 24 + f0.cssH > desk.h - 84 ? 'b' : '';
+    return (desk.w - f0.cssW) / 2 < 84 ? (tb.edge === 'left' ? 'l' : 'r') : '';
+  })();
+  // Захват: утримання 250 мс — перетягування до одного з 4 країв; дотик — меню «Розташування панелі»; стрілки — до краю
+  const nearEdge = (x, y, W, H) => { const m = [['top', y], ['bottom', H - y], ['left', x], ['right', W - x]]; m.sort((a, b) => a[1] - b[1]); return m[0][0]; };
+  const gripDown = e => {
+    if (phone || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    e.preventDefault(); e.stopPropagation();
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (er) {}
+    const g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, drag: false, moved: false };
+    g.t = setTimeout(() => {
+      if (gripSt.current !== g || g.moved || !ftbRef.current || !deskRef.current) return;
+      const fr = ftbRef.current.getBoundingClientRect(); g.dr = deskRef.current.getBoundingClientRect();
+      g.ox = g.x0 - fr.left; g.oy = g.y0 - fr.top; g.drag = true; g.hot = tb.edge; g.from = fr;
+      if (navigator.vibrate) try { navigator.vibrate(8); } catch (er) {}
+      setTbDrag({ hot: tb.edge }); dragTo(g, g.x0, g.y0);
+    }, 250);
+    gripSt.current = g;
+  };
+  const dragTo = (g, x, y) => {
+    const el = ftbRef.current; if (!el) return;
+    el.style.left = (x - g.ox - g.dr.left) + 'px'; el.style.top = (y - g.oy - g.dr.top) + 'px';
+    el.style.right = 'auto'; el.style.bottom = 'auto'; el.style.transform = 'none';
+    const hot = nearEdge(x - g.dr.left, y - g.dr.top, g.dr.width, g.dr.height);
+    if (hot !== g.hot) { g.hot = hot; setTbDrag({ hot }); }
+  };
+  const gripMove = e => {
+    const g = gripSt.current; if (!g || e.pointerId !== g.id) return;
+    if (!g.drag) { if (Math.hypot(e.clientX - g.x0, e.clientY - g.y0) > 10) { g.moved = true; clearTimeout(g.t); } return; }
+    dragTo(g, e.clientX, e.clientY);
+  };
+  const gripUp = e => {
+    const g = gripSt.current; if (!g || e.pointerId !== g.id) return;
+    gripSt.current = null; clearTimeout(g.t);
+    if (!g.drag) { if (!g.moved && e.type === 'pointerup') openPop('dock'); return; }
+    const el = ftbRef.current, cur0 = el ? el.getBoundingClientRect() : null;
+    if (el) for (const k of ['left', 'top', 'right', 'bottom', 'transform']) el.style[k] = '';
+    setTbDrag(null);
+    const dr = g.dr, inside = e.type === 'pointerup' && e.clientX >= dr.left && e.clientX <= dr.right && e.clientY >= dr.top && e.clientY <= dr.bottom;
+    flipFrom.current = cur0;
+    // відпустили поза столом — повертаємо на попереднє місце (з анімацією від точки відпускання)
+    if (inside && g.hot !== tb.edge) dockTo(g.hot, false);
+    else { setTbTick(t => t + 1); if (inside) say(tr("Панель закріплено") + ': ' + tr(EDGEN[tb.edge]).toLowerCase()); }
+  };
+  const gripKey = e => { const k = EDGE_KEY[e.key]; if (!k) return; e.preventDefault(); if (k !== tb.edge) dockTo(k); };
+  // стан вкладки (сторінка, інструмент, масштаб) — для відновлення при перемиканні й після перезапуску (2.4)
+  useEffect(() => { if (onTabSt) onTabSt(doc.id, { page: pi + 1, tool: tool === 'hand' ? lastT : tool, zoom }); }, [pi, tool, zoom]);
+  useEffect(() => { if (notice) setToast(notice); }, [notice]);
   // поточна мініатюра — у видимій частині колонки
   const thRef = useRef(null);
   useEffect(() => {
-    const el = thRef.current && thRef.current.querySelector('.th.on'); if (!el) return;
+    const el = thRef.current && thRef.current.querySelector('.pth.on'); if (!el) return;
     const c = thRef.current, r = el.getBoundingClientRect(), cr = c.getBoundingClientRect();
     if (r.top < cr.top || r.bottom > cr.bottom) c.scrollTop += r.top - cr.top - (cr.height - r.height) / 2;
   }, [pi, thVis, tmode]);
 
   // координати сторінки (не буфера: буфер canvas більший за сторінку на DPR × зум, D3)
   const pos = e => { const cv = cvRef.current, r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * page.w / r.width, (e.clientY - r.top) * page.h / r.height]; };
-  const commit = s => { hist.current.push({ pi, strokes: page.strokes }); if (hist.current.length > 40) hist.current.shift(); redo.current = []; setPage({ ...page, strokes: [...page.strokes, s] }); };
+  const commit = s => { pushHist(); setPage({ ...page, strokes: [...page.strokes, s] }); };
   // Гумка: «Штрих повністю» прибирає штрих, «Точковий» вирізає шматок; «Лише виділювач» не чіпає чорнило.
   // Поточний стан штрихів тримаємо в cur.current.strokes, щоб швидкі рухи між рендерами не губили стирання.
   const eraseAt = (x, y) => {
@@ -494,44 +685,126 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
       changed = true;
       if (er.mode === 'point') out.push(...splitStroke(s, ws, x, y, r));
     }
-    if (changed) { if (c && !c.snap) c.snap = page.strokes; if (c) c.strokes = out; setPage({ ...page, strokes: out }); }
+    if (changed) { if (c && !c.snap) c.snap = dRef.current.pages; if (c) c.strokes = out; setPage({ ...page, strokes: out }); }
   };
-  // ===== Ласо: виділення, перенесення, масштаб, колір, копіювання, Помічник =====
-  // sel = { pi, items: [об'єкти штрихів] } — посилання на самі штрихи; якщо їх уже немає на сторінці (undo, інша сторінка), виділення зникає
+  // ===== Ласо (editor-v2-spec 9, editor-ai-inline-spec 1): штрихи, текст, картинки, стрічки — одне виділення =====
+  // sel = { pi, items: [посилання на штрихи], ids: [id об'єктів page.items], poly?: контур петлі, txl?: рядки PDF у петлі, area?: true }.
+  // Посилання / id, яких уже немає на сторінці (undo, інша сторінка), знімають виділення.
+  // area — «виділення області» фону PDF / скана: об'єктів немає, рамка без ручок, меню Помічник · Картки · Знімок · Копіювати текст.
   const [sel, setSel] = useState(null);
   const [selPal, setSelPal] = useState(false);
+  const [selMore, setSelMore] = useState(null); // null | 'more' | 'snap'
   const [pasteAt, setPasteAt] = useState(null);
   const [clipOn, setClipOn] = useState(() => !!CLIP);
   const [dragging, setDragging] = useState(false);
   const [live, setLive] = useState('');
   const [msz, setMsz] = useState({ w: 0, h: 0 });
-  const lassoRef = useRef(null), frameRef = useRef(null), menuRef = useRef(null), sdrag = useRef(null);
+  // режим петлі (Довільне / Прямокутне) і фільтр «Що виділяти» (s штрихи, t текст, i зображення, tp стрічки — за замовчуванням вимкнено)
+  const [lmode, setLmode] = useState(() => (lsGet('helper-lassom') === 'rect' ? 'rect' : 'free'));
+  const [lf, setLf] = useState(() => { try { const o = JSON.parse(lsGet('helper-lassof') || 'null'); if (o && typeof o === 'object') return { s: o.s !== false, t: o.t !== false, i: o.i !== false, tp: !!o.tp }; } catch (e) {} return { s: true, t: true, i: true, tp: false }; });
+  const setLfK = (k, v) => setLf(o => { const n = { ...o, [k]: v }; lsSet('helper-lassof', JSON.stringify(n)); return n; });
+  const pickLmode = m => { setLmode(m); lsSet('helper-lassom', m); say(tr(m === 'rect' ? "Прямокутне ласо" : "Довільне ласо")); };
+  const lassoRef = useRef(null), frameRef = useRef(null), menuRef = useRef(null), sdrag = useRef(null), angRef = useRef(null), selAskBtn = useRef(null);
   const ws0 = page.w / 1200;
-  const selOk = !!(sel && sel.pi === pi && sel.items.length && (() => { const st = new Set(page.strokes); return sel.items.every(s => st.has(s)); })());
-  const selBox = selOk ? boxOf(sel.items, ws0) : null;
+  const selHere = sel && sel.pi === pi ? sel : null;
+  const selIts = selHere ? its.filter(it => selHere.ids.includes(it.id)) : [];
+  const selOk = !!(selHere && (selHere.items.length || selHere.ids.length || selHere.area) && selIts.length === selHere.ids.length && (() => { const st = new Set(page.strokes); return selHere.items.every(s => st.has(s)); })());
+  const selArea = selOk && !!sel.area && !sel.items.length && !sel.ids.length;
+  const polyBox = q => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < q.length; i += 2) { x0 = Math.min(x0, q[i]); x1 = Math.max(x1, q[i]); y0 = Math.min(y0, q[i + 1]); y1 = Math.max(y1, q[i + 1]); } return [Math.max(0, x0), Math.max(0, y0), Math.min(page.w, x1), Math.min(page.h, y1)]; };
+  const unionB = (a, b) => (!a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
+  const selBox = !selOk ? null : selArea ? polyBox(sel.poly) : selIts.reduce((b, it) => unionB(b, itemBox(it)), sel.items.length ? boxOf(sel.items, ws0) : null);
+  // один об'єкт (картинка / стрічка) без штрихів — у меню з'являються його власні дії
+  const selOne = selOk && !sel.items.length && selIts.length === 1 ? selIts[0] : null;
   useEffect(() => { if (tool !== 'lasso') { setSel(null); setPasteAt(null); } }, [tool]);
   useEffect(() => { setSel(null); setPasteAt(null); }, [pi]);
-  useEffect(() => { if (!selOk) setSelPal(false); }, [selOk]);
+  useEffect(() => { if (!selOk) { setSelPal(false); setSelMore(null); } }, [selOk]);
   const say = m => setLive(l => (l === m ? m + ' ' : m));
+  // ===== Повернення фокуса (a11y S1–S3, S6, S7): коли елемент із фокусом зникає, фокус іде на того, хто його відкрив,
+  // інакше — на запасну кнопку рядка документа / активний інструмент. lastKey — останнє введення з клавіатури (не вказівник).
+  const lastKey = useRef(false);
+  useEffect(() => {
+    const k = e => { if (e.key !== 'Shift' && e.key !== 'Meta' && e.key !== 'Control' && e.key !== 'Alt') lastKey.current = true; };
+    const p = () => { lastKey.current = false; };
+    window.addEventListener('keydown', k, true); window.addEventListener('pointerdown', p, true);
+    return () => { window.removeEventListener('keydown', k, true); window.removeEventListener('pointerdown', p, true); };
+  }, []);
+  const focusLost = root => { const a = document.activeElement; return !a || a === document.body || !a.isConnected || !!(root && root.contains(a)); };
+  const focusTo = (...cands) => setTimeout(() => {
+    for (const c of cands) { const el = typeof c === 'function' ? c() : c; if (el && el.isConnected && el.focus && !el.disabled && el.getClientRects().length) { el.focus({ preventScroll: true }); return; } }
+  }, 0);
+  const barBtn = k => () => barRef.current && barRef.current.querySelector('[data-k="' + k + '"]');
+  const toolFocus = () => ftbRef.current && (ftbRef.current.querySelector('.ib.on[aria-pressed="true"]') || ftbRef.current.querySelector('button'));
+  const selSrc = useRef(null), focusMenu = useRef(false), nudge = useRef({ t: 0, e: null });
+  // виділення зникає (Esc, Delete, «Видалити») з фокусом у меню чи на рамці — фокус на джерело виділення або інструмент
+  const selFocusBack = () => {
+    const a = document.activeElement, inSel = (menuRef.current && menuRef.current.contains(a)) || (frameRef.current && frameRef.current.contains(a));
+    if (inSel || (lastKey.current && focusLost())) focusTo(() => selSrc.current, toolFocus);
+  };
   const nObj = n => n + ' ' + plural(n, "об’єкт", "об’єкти", "об’єктів");
+  // «Виділено: 3 штрихи, 1 картинку, текст PDF (4 рядки)» (живий регіон, editor-ai-inline-spec 1)
+  const selDesc = (ss, ii, tl) => {
+    const n = ss.filter(s => s.k !== 'text').length, t = ss.length - n, im = ii.filter(it => it.t === 'img').length, tp = ii.length - im, out = [];
+    if (n) out.push(n + ' ' + plural(n, "штрих", "штрихи", "штрихів"));
+    if (t) out.push(t + ' ' + plural(t, "текстовий блок", "текстові блоки", "текстових блоків"));
+    if (im) out.push(im + ' ' + plural(im, "картинку", "картинки", "картинок"));
+    if (tp) out.push(tp + ' ' + plural(tp, "стрічку", "стрічки", "стрічок"));
+    if (tl && tl.length) out.push(tr("текст PDF") + ' (' + tl.length + ' ' + plural(tl.length, "рядок", "рядки", "рядків") + ')');
+    return out.join(', ');
+  };
   const clearLasso = () => { if (lassoRef.current) lassoRef.current.setAttribute('points', ''); };
-  const commitStrokes = (strokes, items) => {
-    hist.current.push({ pi, strokes: page.strokes }); if (hist.current.length > 40) hist.current.shift(); redo.current = [];
-    setPage({ ...page, strokes }); setSel(items && items.length ? { pi, items } : null);
+  // запис виділеного: один крок історії; ss / ids — що лишається виділеним
+  const commitSel = (strokes, items, ss, ids, keep) => {
+    pushHist();
+    const np = { ...page, strokes }; if (items !== its) np.items = items;
+    setPage(np); setSel(ss.length || ids.length ? { pi, items: ss, ids, ...(keep && keep.txl ? { txl: keep.txl } : null) } : null);
   };
-  const replaceSel = fn => {
-    const map = new Map(), items = sel.items.map(s => { const n = fn(s); map.set(s, n); return n; });
-    commitStrokes(page.strokes.map(s => map.get(s) || s), items);
+  // перетворити виділене: fS — штрих, fI — об'єкт
+  const selApply = (fS, fI, msg) => {
+    if (!selOk || selArea) return;
+    const map = new Map(), ss = sel.items.map(s => { const n = fS(s); map.set(s, n); return n; });
+    const ids = new Set(sel.ids), items = sel.ids.length ? its.map(it => (ids.has(it.id) ? fI(it) : it)) : its;
+    commitSel(page.strokes.map(s => map.get(s) || s), items, ss, sel.ids, sel);
+    if (msg) say(msg);
   };
-  const selDelete = () => { if (!selOk) return; const st = new Set(sel.items), n = sel.items.length; commitStrokes(page.strokes.filter(s => !st.has(s)), null); say(tr("Видалено") + ': ' + nObj(n)); };
-  const selCopy = () => { if (!selOk) return; CLIP = { items: JSON.parse(JSON.stringify(sel.items)), box: selBox, doc: d.id, pi, w: page.w }; setClipOn(true); setToast(tr("Скопійовано") + ': ' + nObj(sel.items.length)); };
+  const selDelete = () => {
+    if (!selOk || selArea) return; const st = new Set(sel.items), ids = new Set(sel.ids), dsc = selDesc(sel.items, selIts);
+    selFocusBack();
+    commitSel(page.strokes.filter(s => !st.has(s)), sel.ids.length ? its.filter(it => !ids.has(it.id)) : its, [], []); say(tr("Видалено") + ': ' + dsc);
+  };
+  const selCopy = () => { if (!selOk || selArea) return; CLIP = { items: JSON.parse(JSON.stringify(sel.items)), its: JSON.parse(JSON.stringify(selIts)), box: selBox, doc: d.id, pi, w: page.w }; setClipOn(true); setToast(tr("Скопійовано") + ': ' + selDesc(sel.items, selIts)); };
   const selDup = () => {
-    if (!selOk) return; const o = 24 * ws0, items = sel.items.map(s => xformStroke(s, { ox: 0, oy: 0, dx: o, dy: o }));
-    commitStrokes([...page.strokes, ...items], items); say(tr("Дубльовано") + ': ' + nObj(items.length));
+    if (!selOk || selArea) return; const o = 24 * ws0, f = { k: 1, ox: 0, oy: 0, dx: o, dy: o };
+    const ss = sel.items.map(s => xformStroke(s, f)), ni = selIts.map(it => ({ ...xformItem(it, f), id: newItemId() }));
+    commitSel([...page.strokes, ...ss], ni.length ? [...its, ...ni] : its, ss, ni.map(it => it.id)); say(tr("Дубльовано") + ': ' + selDesc(ss, ni));
   };
   const selColor = c => {
-    if (!selOk) return; const allHl = sel.items.every(isHl);
-    replaceSel(s => (allHl || !isHl(s) ? { ...s, c } : s)); say(tr("Колір") + ': ' + colorName(c));
+    if (!selOk) return; const allHl = sel.items.length > 0 && sel.items.every(isHl);
+    selApply(s => (allHl || !isHl(s) ? { ...s, c } : s), it => it, tr("Колір") + ': ' + colorName(c));
+  };
+  const tapeColor = c => selApply(s => s, it => (it.t === 'tape' ? { ...it, c, e: tapeEdge(c) } : it), tr("Колір") + ': ' + colorName(c));
+  const selCenter = () => { const b = selBox; return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; };
+  const degTxt = a => { let g = Math.round(a * 180 / Math.PI) % 360; if (g > 180) g -= 360; if (g <= -180) g += 360; return (g < 0 ? '−' + -g : String(g)) + '°'; };
+  // «90°» — альтернатива жесту повороту (WCAG 2.5.7): за годинниковою стрілкою навколо центру рамки
+  const selRot90 = () => { if (!selOk || selArea) return; const [cx, cy] = selCenter(), a = Math.PI / 2; selApply(s => rotStroke(s, a, cx, cy), it => rotItem(it, a, cx, cy), tr("Повернуто") + ': 90°'); };
+  // Альтернатива перетягуванню (a11y S4, WCAG 2.1.1 / 2.5.7): стрілки — зсув на 1 (Shift — 10) px сторінки, + / − — розмір ±10 %,
+  // ті самі дії — кнопками в «Ще дії». Серія натискань протягом 1 с — один крок історії.
+  const selXf = (f, msg) => {
+    if (!selOk || selArea) return;
+    const now = Date.now(), H = hist.current, merge = now - nudge.current.t < 1000 && H.length && H[H.length - 1] === nudge.current.e;
+    const keep = merge ? H.pop() : null;
+    selApply(s => xformStroke(s, f), it => xformItem(it, f), msg);
+    if (keep) { H.pop(); H.push(keep); }
+    nudge.current = { t: now, e: H[H.length - 1] };
+  };
+  const selNudge = (dx, dy) => selXf({ k: 1, ox: 0, oy: 0, dx: dx * ws0, dy: dy * ws0 }, tr("Переміщено"));
+  const selScale = k => { if (!selOk || selArea) return; const [cx, cy] = selCenter(); selXf({ k, ox: cx, oy: cy, dx: 0, dy: 0 }, k > 1 ? tr("Збільшено") : tr("Зменшено")); };
+  const selKey = e => {
+    if (!selOk || selArea || e.metaKey || e.ctrlKey || e.altKey) return;
+    const st = e.shiftKey ? 10 : 1, mv = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[e.key];
+    const k = e.key === '+' || e.key === '=' ? 1.1 : e.key === '-' || e.key === '_' ? 1 / 1.1 : 0;
+    if (!mv && !k) return;
+    e.preventDefault(); e.stopPropagation();
+    if (mv) selNudge(mv[0], mv[1]); else selScale(k);
   };
   // Вставка: у точку довгого натискання; на ту саму сторінку — зі зсувом; на іншу — на те саме місце (з поправкою на ширину сторінки)
   const pasteClip = at => {
@@ -541,23 +814,44 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
     if (at) { nx = at.x - bw / 2; ny = at.y - bh / 2; }
     else if (CLIP.doc === d.id && CLIP.pi === pi) { nx += 24 * ws0; ny += 24 * ws0; }
     nx = Math.max(0, Math.min(nx, page.w - bw)); ny = Math.max(0, Math.min(ny, page.h - bh));
-    // координати масштабуються на k, товщина й кегль — ні (вони вже множаться на ws сторінки)
-    const items = CLIP.items.map(s => { const o = xformStroke(s, { k, ox: 0, oy: 0, dx: nx - b[0] * k, dy: ny - b[1] * k }); if (s.w != null) o.w = s.w; if (s.k === 'text') o.s = s.s; return o; });
+    // координати масштабуються на k, товщина й кегль — ні (вони вже множаться на ws сторінки); об'єкти — разом із розміром
+    const f = { k, ox: 0, oy: 0, dx: nx - b[0] * k, dy: ny - b[1] * k };
+    const ss = CLIP.items.map(s => { const o = xformStroke(s, f); if (s.w != null) o.w = s.w; if (s.k === 'text') o.s = s.s; return o; });
+    const ni = (CLIP.its || []).map(it => ({ ...xformItem(it, f), id: newItemId() }));
     if (tool !== 'lasso') setTool('lasso');
-    commitStrokes([...page.strokes, ...items], items); say(tr("Вставлено") + ': ' + nObj(items.length));
+    commitSel([...page.strokes, ...ss], ni.length ? [...its, ...ni] : its, ss, ni.map(it => it.id)); say(tr("Вставлено") + ': ' + selDesc(ss, ni));
   };
-  const selectAll = () => { if (!page.strokes.length) { say(tr("На сторінці нічого немає")); return; } if (tool !== 'lasso') setTool('lasso'); setSel({ pi, items: [...page.strokes] }); say(tr("Виділено") + ': ' + nObj(page.strokes.length)); };
+  const lfOk = s => (s.k === 'text' ? lf.t : lf.s), lfOkI = it => (it.t === 'tape' ? lf.tp : lf.i);
+  const selectAll = () => {
+    const ss = page.strokes.filter(lfOk), ii = its.filter(lfOkI);
+    if (!ss.length && !ii.length) { say(tr("На сторінці нічого немає")); return; }
+    // S3: виділення з клавіатури — фокус одразу в меню виділення; джерело (кнопка панелі) — для повернення фокуса
+    const a = document.activeElement;
+    selSrc.current = a && a.closest && a.closest('.pop') ? popSrc.current : a && a !== document.body ? a : null;
+    if (lastKey.current) focusMenu.current = true;
+    if (tool !== 'lasso') setTool('lasso'); setSel({ pi, items: ss, ids: ii.map(it => it.id) }); say(tr("Виділено") + ': ' + selDesc(ss, ii));
+  };
   const pathLen = q => { let L = 0; for (let i = 2; i < q.length; i += 2) L += Math.hypot(q[i] - q[i - 2], q[i + 1] - q[i - 1]); return L; };
-  const finishLasso = q => {
-    if (pathLen(q) < 12 * ws0) {
-      // дотик: виділити один об'єкт під пером або зняти виділення
+  const rectPoly = q => { const [a, b, c, e] = [q[0], q[1], q[q.length - 2], q[q.length - 1]]; return [a, b, c, b, c, e, a, e]; };
+  const finishLasso = (q, rect) => {
+    const tap = rect ? Math.hypot(q[q.length - 2] - q[0], q[q.length - 1] - q[1]) < 12 * ws0 : pathLen(q) < 12 * ws0;
+    if (tap) {
+      // дотик: виділити один об'єкт під пером або зняти виділення; порядок — як шари: стрічка (зверху) → штрих / текст → картинка
+      // (дотик виділяє й стрічку, навіть коли фільтр її пропускає — рішення власника, етап 2)
       const x = q[0], y = q[1];
-      const hit = [...page.strokes].reverse().find(s => { if (s.k === 'text') { const b = strokeBox(s, ws0); return x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]; } return hitStroke(s, ws0, x, y, 10 * ws0); });
-      setSel(hit ? { pi, items: [hit] } : null); if (hit) say(tr("Виділено") + ': ' + nObj(1));
+      const pad = 14 / scNow, tp = itemAt(page, x, y, 'tape', pad);
+      const hit = tp ? null : [...page.strokes].reverse().find(s => { if (s.k === 'text') { const b = strokeBox(s, ws0); return x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]; } return hitStroke(s, ws0, x, y, 10 * ws0); });
+      const ih = tp || (hit ? null : itemAt(page, x, y, 'img'));
+      if (ih) { setSel({ pi, items: [], ids: [ih.id] }); say(tr("Виділено") + ': ' + selDesc([], [ih])); return; }
+      setSel(hit ? { pi, items: [hit], ids: [] } : null); if (hit) say(tr("Виділено") + ': ' + selDesc([hit], []));
       return;
     }
-    const items = lassoPick(page.strokes, q, ws0);
-    setSel(items.length ? { pi, items } : null); say(items.length ? tr("Виділено") + ': ' + nObj(items.length) : tr("Нічого не виділено"));
+    const poly = rect ? rectPoly(q) : q;
+    const ss = lassoPick(page.strokes.filter(lfOk), poly, ws0), ii = its.filter(it => lfOkI(it) && itemInPoly(it, poly)), txl = txPick(page.tx, poly);
+    if (ss.length || ii.length) { setSel({ pi, items: ss, ids: ii.map(it => it.id), poly, txl }); say(tr("Виділено") + ': ' + selDesc(ss, ii, txl)); return; }
+    // нічого з об'єктів, але під петлею фон PDF / скана — «виділення області» (фон не рухається)
+    if (page.img) { setSel({ pi, items: [], ids: [], poly, txl, area: true }); say(tr("Виділено область") + (txl.length ? ': ' + selDesc([], [], txl) : '')); return; }
+    setSel(null); say(tr("Нічого не виділено"));
   };
   // Рамка у CSS-пікселях полотна (мінімум 44×44, щоб ручки не злипалися)
   const scNow = (fit.w * zoom) / page.w;
@@ -566,57 +860,256 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
     if (w < 44) { l -= (44 - w) / 2; w = 44; } if (h < 44) { t -= (44 - h) / 2; h = 44; }
     return { l, t, w, h };
   };
-  // Перетягування: сторінку без виділеного рендеримо один раз в offscreen-полотно, виділене — в окремий шар; кадр = 2 drawImage
+  // D10: один повернутий об'єкт (картинка / стрічка) — рамка в його власній системі (повернута разом із ним), ручки на його кутах
+  const selRot1 = selOk && !selArea && selOne && selOne.r ? selOne : null;
+  const frameStyle = () => {
+    if (!selRot1) return { ...frameRect(selBox), r: 0 };
+    const it = selRot1; return { ...frameRect([it.x, it.y, it.x + it.w, it.y + it.h]), r: it.r };
+  };
+  // Хром поверх полотна (плаваюча панель; .pgnav — лише коли видима) у координатах .cvwrap, з полем 8
+  const chromeRects = () => {
+    const cw0 = cvRef.current && cvRef.current.parentElement, cr = cw0 ? cw0.getBoundingClientRect() : null, av = [];
+    if (!cr) return av;
+    const pg = edRef.current && edRef.current.querySelector('.pgnav');
+    for (const n of [ftbRef.current, pg && getComputedStyle(pg).visibility !== 'hidden' ? pg : null]) { if (!n) continue; const q = n.getBoundingClientRect(); if (q.width && q.height) av.push([q.left - cr.left - 8, q.top - cr.top - 8, q.right - cr.left + 8, q.bottom - cr.top + 8]); }
+    return av;
+  };
+  // D06: над рамкою немає 58 px до панелі або до верху видимої частини — ручка повороту йде під рамку
+  const rotDown = () => {
+    if (!selBox) return false;
+    const r = frameRect(selBox), el = boxRef.current, cw0 = cvRef.current && cvRef.current.parentElement;
+    const vt = el && cw0 ? el.scrollTop - cw0.offsetTop : 0, cx = r.l + r.w / 2, hr = [cx - 22, r.t - 60, cx + 22, r.t];
+    return hr[1] < vt + 4 || chromeRects().some(F => hr[0] < F[2] && hr[2] > F[0] && hr[1] < F[3] && hr[3] > F[1]);
+  };
+  // Перетягування / масштаб / поворот: сторінку без виділеного рендеримо один раз в offscreen-полотно, виділене — в окремий шар;
+  // кадр = 2 drawImage. Запис у документ і в історію — один крок на відпусканні.
   const sDown = (e, mode, corner) => {
-    if (!selOk) return;
+    if (!selOk || selArea) return;
     e.stopPropagation(); e.preventDefault(); try { e.currentTarget.setPointerCapture(e.pointerId); } catch (er) {}
-    const [x, y] = pos(e), b = selBox, st = new Set(sel.items);
+    const [x, y] = pos(e), b = selBox, st = new Set(sel.items), ids = new Set(sel.ids);
     // шари — розміру буфера холста, з тим самим перетворенням (D3), щоб під час перетягування не втрачати різкість
-    const cvb = cvRef.current, kx = kRef.current.x, ky = kRef.current.y;
+    const cvb = cvRef.current, kx = kRef.current.x, ky = kRef.current.y, lo = { open: openRef.current, onLoad: onImgLoad.current };
     const base = document.createElement('canvas'); base.width = cvb.width; base.height = cvb.height; const bg = base.getContext('2d'); bg.setTransform(kx, 0, 0, ky, 0, 0);
-    renderPage(bg, { ...page, strokes: page.strokes.filter(s => !st.has(s)) }, imgRef.current);
+    rp(bg, { ...page, strokes: page.strokes.filter(s => !st.has(s)), items: its.filter(it => !ids.has(it.id)) });
     const lay = document.createElement('canvas'); lay.width = cvb.width; lay.height = cvb.height; const lg = lay.getContext('2d'); lg.setTransform(kx, 0, 0, ky, 0, 0);
+    for (const it of selIts) if (it.t === 'img') drawItem(lg, it, ws0, lo);
     for (const s of sel.items) if (s.u) drawStroke(lg, s, ws0);
     for (const s of sel.items) if (!s.u) drawStroke(lg, s, ws0);
-    const C = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]], c0 = mode === 'scale' ? C[corner] : null, an = mode === 'scale' ? C[(corner + 2) % 4] : null;
-    sdrag.current = { mode, x0: x, y0: y, b, base, lay, c0, an, f: { k: 1, ox: 0, oy: 0, dx: 0, dy: 0 }, moved: false, raf: 0 };
-    setDragging(true); setSelPal(false);
+    for (const it of selIts) if (it.t === 'tape') drawItem(lg, it, ws0, lo);
+    // кути для масштабу: у повернутої рамки (D10) — кути самого об'єкта, повернуті навколо його центру
+    const R1 = selRot1, rc = R1 ? [R1.x + R1.w / 2, R1.y + R1.h / 2] : null;
+    const C = R1 ? [[R1.x, R1.y], [R1.x + R1.w, R1.y], [R1.x + R1.w, R1.y + R1.h], [R1.x, R1.y + R1.h]].map(q => rotPt(q[0], q[1], R1.r, rc[0], rc[1]))
+      : [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]], c0 = mode === 'scale' ? C[corner] : null, an = mode === 'scale' ? C[(corner + 2) % 4] : null;
+    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+    // кут для прилипання: власний поворот одного об'єкта / текстового блоку, інакше 0
+    const one = selOne || (sel.items.length === 1 && !selIts.length && sel.items[0].k === 'text' ? sel.items[0] : null), a0 = one && one.r ? one.r : 0;
+    sdrag.current = { mode, x0: x, y0: y, b, base, lay, c0, an, cx, cy, a0, r1: R1, ft: R1 ? 'rotate(' + R1.r + 'rad)' : '', ang0: Math.atan2(y - cy, x - cx), f: { k: 1, ox: 0, oy: 0, dx: 0, dy: 0, a: 0 }, moved: false, raf: 0 };
+    setDragging(mode); setSelPal(false); setSelMore(null);
   };
   const paintDrag = s => {
     const cv = cvRef.current; if (!cv) return; const g = g2d(), f = s.f;
-    g.drawImage(s.base, 0, 0, page.w, page.h); g.save(); g.translate(f.ox + f.dx, f.oy + f.dy); g.scale(f.k, f.k); g.translate(-f.ox, -f.oy); g.drawImage(s.lay, 0, 0, page.w, page.h); g.restore();
+    g.drawImage(s.base, 0, 0, page.w, page.h); g.save();
+    if (s.mode === 'rot') { g.translate(s.cx, s.cy); g.rotate(f.a); g.translate(-s.cx, -s.cy); }
+    else { g.translate(f.ox + f.dx, f.oy + f.dy); g.scale(f.k, f.k); g.translate(-f.ox, -f.oy); }
+    g.drawImage(s.lay, 0, 0, page.w, page.h); g.restore();
+    const el = frameRef.current; if (!el) return;
+    if (s.mode === 'rot') { el.style.transform = 'rotate(' + ((s.r1 ? s.r1.r : 0) + f.a) + 'rad)'; if (angRef.current) angRef.current.textContent = degTxt(s.a0 + f.a); return; }
+    if (s.r1) {
+      // повернута рамка: центр об'єкта переноситься / масштабується, розмір × k, кут той самий
+      const it = s.r1, ox = f.ox + (it.x + it.w / 2 - f.ox) * f.k + f.dx, oy = f.oy + (it.y + it.h / 2 - f.oy) * f.k + f.dy, w = it.w * f.k, h = it.h * f.k;
+      const r = frameRect([ox - w / 2, oy - h / 2, ox + w / 2, oy + h / 2]); el.style.left = r.l + 'px'; el.style.top = r.t + 'px'; el.style.width = r.w + 'px'; el.style.height = r.h + 'px'; return;
+    }
     const b = s.b, nb = [f.ox + (b[0] - f.ox) * f.k + f.dx, f.oy + (b[1] - f.oy) * f.k + f.dy, f.ox + (b[2] - f.ox) * f.k + f.dx, f.oy + (b[3] - f.oy) * f.k + f.dy];
-    const el = frameRef.current; if (el) { const r = frameRect([Math.min(nb[0], nb[2]), Math.min(nb[1], nb[3]), Math.max(nb[0], nb[2]), Math.max(nb[1], nb[3])]); el.style.left = r.l + 'px'; el.style.top = r.t + 'px'; el.style.width = r.w + 'px'; el.style.height = r.h + 'px'; }
+    const r = frameRect([Math.min(nb[0], nb[2]), Math.min(nb[1], nb[3]), Math.max(nb[0], nb[2]), Math.max(nb[1], nb[3])]); el.style.left = r.l + 'px'; el.style.top = r.t + 'px'; el.style.width = r.w + 'px'; el.style.height = r.h + 'px';
   };
+  const SNAP = 4 * Math.PI / 180, STEP = Math.PI / 4;
   const sMove = e => {
     const s = sdrag.current; if (!s) return;
     const [x, y] = pos(e);
-    if (s.mode === 'move') s.f = { k: 1, ox: 0, oy: 0, dx: x - s.x0, dy: y - s.y0 };
-    else {
+    if (s.mode === 'move') s.f = { k: 1, ox: 0, oy: 0, dx: x - s.x0, dy: y - s.y0, a: 0 };
+    else if (s.mode === 'rot') {
+      // прилипання до 0 / ±45 / ±90° (кратні 45°) у межах ±4° — до повного кута об'єкта (a0 + a)
+      let a = Math.atan2(y - s.cy, x - s.cx) - s.ang0; const tot = s.a0 + a, near = Math.round(tot / STEP) * STEP;
+      if (Math.abs(tot - near) < SNAP) a = near - s.a0;
+      s.f = { k: 1, ox: 0, oy: 0, dx: 0, dy: 0, a };
+    } else {
       const vx = s.c0[0] - s.an[0], vy = s.c0[1] - s.an[1], L2 = vx * vx + vy * vy || 1;
       let k = ((x - s.an[0]) * vx + (y - s.an[1]) * vy) / L2;
       k = Math.max(16 * ws0 / Math.max(Math.abs(vx), Math.abs(vy), 1), Math.min(k, 12));
-      s.f = { k, ox: s.an[0], oy: s.an[1], dx: 0, dy: 0 };
+      s.f = { k, ox: s.an[0], oy: s.an[1], dx: 0, dy: 0, a: 0 };
     }
     if (!s.moved && Math.hypot(x - s.x0, y - s.y0) > 3 / scNow) s.moved = true;
     if (s.moved && !s.raf) s.raf = requestAnimationFrame(() => { s.raf = 0; if (sdrag.current === s) paintDrag(s); });
   };
   const sUp = () => {
     const s = sdrag.current; if (!s) return; sdrag.current = null; if (s.raf) cancelAnimationFrame(s.raf); setDragging(false);
-    if (s.moved && (s.f.dx || s.f.dy || s.f.k !== 1)) { const f = s.f; replaceSel(st => xformStroke(st, f)); say(s.mode === 'move' ? tr("Переміщено") : tr("Розмір змінено")); }
-    else { const cv = cvRef.current; if (cv) renderPage(g2d(), page, imgRef.current); }
+    const el = frameRef.current; if (el) el.style.transform = s.ft;
+    const f = s.f;
+    if (s.moved && (f.dx || f.dy || f.k !== 1 || f.a)) {
+      if (s.mode === 'rot') selApply(st => rotStroke(st, f.a, s.cx, s.cy), it => rotItem(it, f.a, s.cx, s.cy), tr("Повернуто") + ': ' + degTxt(f.a));
+      else selApply(st => xformStroke(st, f), it => xformItem(it, f), s.mode === 'move' ? tr("Переміщено") : tr("Розмір змінено"));
+    } else {
+      const cv = cvRef.current; if (cv) rp(g2d(), page);
+      if (el && selBox) { const r = frameStyle(); el.style.left = r.l + 'px'; el.style.top = r.t + 'px'; el.style.width = r.w + 'px'; el.style.height = r.h + 'px'; }
+    }
   };
-  // «Запитати Помічника» / «Зробити картки» по виділеному: область рамки + відступ, номер сторінки
+  // Текст виділеного для Помічника й «Копіювати текст»: текстові блоки дослівно, рядки PDF у порядку читання, опис картинок
+  const selTextOf = () => {
+    if (!selOk) return '';
+    const out = [];
+    for (const s of sel.items) if (s.k === 'text' && s.t) out.push(s.t);
+    if (sel.txl && sel.txl.length) out.push(sel.txl.map(l => l.s).join('\n'));
+    for (const it of selIts) if (it.t === 'img' && it.alt) out.push(tr("Опис зображення") + ': ' + it.alt);
+    return out.join('\n\n');
+  };
+  const pdfTextOf = () => (sel && sel.txl ? sel.txl.map(l => l.s).join('\n') : '');
+  // «Запитати Помічника» в бічній панелі / «Зробити картки» по виділеному: область рамки + відступ, номер сторінки
   const askSel = text => {
     if (!selOk) return; const b = selBox, pad = 24 * ws0, r = v => Math.round(v);
     askAI({ sel: { x: r(b[0] - pad), y: r(b[1] - pad), w: r(b[2] - b[0] + 2 * pad), h: r(b[3] - b[1] + 2 * pad) }, ...(text ? { text } : {}) });
   };
-  useLayoutEffect(() => { const el = menuRef.current; if (!el) return; const w = el.offsetWidth, h = el.offsetHeight; if (w !== msz.w || h !== msz.h) setMsz({ w, h }); });
+  // ===== Знімок (editor-ai-inline-spec 1): область + 24 px з усіма шарами (фон, шаблон, картинки, текст, штрихи; стрічки закриті), 2×, ≤ 1600 =====
+  const snapCanvas = (b, max = 1600) => {
+    const pad = 24 * ws0, x0 = Math.max(0, b[0] - pad), y0 = Math.max(0, b[1] - pad), x1 = Math.min(page.w, b[2] + pad), y1 = Math.min(page.h, b[3] + pad);
+    const W = Math.max(1, x1 - x0), H = Math.max(1, y1 - y0), sc = Math.min(2, max / Math.max(W, H));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(W * sc)); c.height = Math.max(1, Math.round(H * sc));
+    const g = c.getContext('2d'); g.scale(sc, sc); g.translate(-x0, -y0); renderPage(g, page, imgRef.current);
+    return { c, box: [x0, y0, x1, y1] };
+  };
+  const toBlob = (c, type, q) => new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('blob'))), type, q));
+  const snapCopy = () => {
+    const b = selBox; if (!b) return; setSelMore(null);
+    // ClipboardItem з обіцянкою — синхронно в обробнику дотику (вимога Safari); PNG — єдиний формат картинок у буфері
+    const mk = async () => { await preloadItems(page); const { c } = snapCanvas(b); const bl = await toBlob(c, 'image/png'); c.width = c.height = 0; return bl; };
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem === 'undefined') throw new Error('nocb');
+      navigator.clipboard.write([new ClipboardItem({ 'image/png': mk() })]).then(() => setToast({ text: tr("Знімок скопійовано"), ms: 2500 }), () => setToast({ text: tr("Не вдалося скопіювати знімок. Спробуйте «Поділитися…»"), ms: 4000 }));
+    } catch (er) { setToast({ text: tr("Не вдалося скопіювати знімок. Спробуйте «Поділитися…»"), ms: 4000 }); }
+  };
+  const snapShare = async () => {
+    const b = selBox; if (!b) return; setSelMore(null);
+    await preloadItems(page); const { c } = snapCanvas(b); const bl = await toBlob(c, 'image/jpeg', 0.85).catch(() => null); c.width = c.height = 0; if (!bl) return;
+    const f = new File([bl], (d.title || 'page') + ' — ' + tr("знімок") + '.jpg', { type: 'image/jpeg' });
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [f] })) await navigator.share({ files: [f], title: d.title });
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(bl); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+    } catch (er) {}
+  };
+  const snapInsert = async () => {
+    const b = selBox; if (!b) return; setSelMore(null);
+    await preloadItems(page); const { c, box } = snapCanvas(b); const src = c.toDataURL('image/jpeg', 0.85), nw = c.width, nh = c.height; c.width = c.height = 0;
+    const o = 24 * ws0, w = box[2] - box[0], h = box[3] - box[1], r1 = v => Math.round(v * 10) / 10;
+    const it = { id: newItemId(), t: 'img', x: r1(Math.min(page.w - w, box[0] + o)), y: r1(Math.min(page.h - h, box[1] + o)), w: r1(w), h: r1(h), src, nw, nh };
+    if (tool !== 'lasso') setTool('lasso');
+    commitSel(page.strokes, [...its, it], [], [it.id]); say(tr("Знімок вставлено як зображення"));
+  };
+  const copyText = async t => {
+    if (!t) { setToast({ text: tr("Тут немає тексту PDF"), ms: 2500 }); return; }
+    setSelMore(null);
+    try { await navigator.clipboard.writeText(t); }
+    catch (er) { const ta = document.createElement('textarea'); ta.value = t; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e2) {} ta.remove(); }
+    setToast({ text: tr("Текст скопійовано") + ': ' + t.split('\n').length + ' ' + plural(t.split('\n').length, "рядок", "рядки", "рядків"), ms: 2500 });
+  };
+  // ===== Помічник на сторінці (editor-ai-inline-spec 2): картка біля виділення; стан — у пам'яті на сторінку, до наступного відкриття =====
+  const [aic, setAic] = useState(null); // { snap, label, text, page, whole, box (без відступу), crop (для бічної панелі) }
+  const aicMem = useRef(new Map()), aicRet = useRef(null);
+  const pageTextOf = () => { const out = []; if (pageHasText(page)) out.push(page.text); for (const s of page.strokes) if (s.k === 'text' && s.t) out.push(s.t); return out.join('\n\n').slice(0, 12000); };
+  const openInline = async whole => {
+    if (!aiCall) { if (whole) askAI(); else askSel(); return; }
+    if (!whole && !selOk) whole = true;
+    if (whole && !page.strokes.length && !its.length && !page.img) { setToast({ text: tr("Обведіть, про що запитати"), ms: 2500 }); return; }
+    // S2: пункт поповера («Ще» → «Помічник на сторінці») зараз зникне — запам'ятовуємо кнопку, що відкрила поповер
+    const a0 = document.activeElement;
+    aicRet.current = a0 && a0.closest && a0.closest('.pop') ? popSrc.current : a0 && a0 !== document.body ? a0 : null;
+    const b = whole ? [0, 0, page.w, page.h] : selBox, pad = 24 * ws0, r = v => Math.round(v);
+    await preloadItems(page);
+    const { c } = snapCanvas(b), snap = c.toDataURL('image/jpeg', 0.85); c.width = c.height = 0;
+    setPop(null); setSelMore(null); setSelPal(false);
+    setAic({ snap, whole, page: pi + 1, pi, text: whole ? pageTextOf() : selTextOf(), label: whole ? tr("Сторінка") + ' ' + (pi + 1) : tr("Виділене") + ' · ' + tr("с.") + ' ' + (pi + 1),
+      box: whole ? null : b, crop: whole ? null : { x: r(b[0] - pad), y: r(b[1] - pad), w: r(b[2] - b[0] + 2 * pad), h: r(b[3] - b[1] + 2 * pad) }, t: Date.now() });
+  };
+  // how === 'out' — дотик поза карткою: фокус повертаємо, лише якщо працюють з клавіатури
+  const closeInline = (st, how) => {
+    const a = aic, card = edRef.current && edRef.current.querySelector('.aic'), lost = focusLost(card);
+    setAic(null);
+    if (a) { if (st && st.msgs && st.msgs.length) aicMem.current.set(a.pi + ':' + (a.whole ? 'p' : 's'), { msgs: st.msgs, ctxOn: st.ctxOn, fb: st.fb }); }
+    if (!lost || (how === 'out' && !lastKey.current)) return;
+    // ланцюжок: «Запитати Помічника» в меню виділення → хто відкрив картку → «Помічник» у рядку документа → «Ще» → інструмент
+    // картка для всієї сторінки — спершу туди, звідки її відкрили («Ще»), навіть якщо поруч лишилося виділення
+    focusTo(...(a && a.whole ? [] : [() => selAskBtn.current]), () => aicRet.current, () => selAskBtn.current, barBtn('ai'), barBtn('more'), toolFocus);
+  };
+  useEffect(() => { if (aic && aic.pi !== pi) setAic(null); }, [pi]);
+  // «Вставити на сторінку»: текстовий блок праворуч від виділення (або під ним), ширина ≤ 60 % сторінки; один крок історії
+  // Розміщення (рішення власника, D02): блок цілком (ширина × висота за переносом рядків) — під виділенням, якщо до низу сторінки
+  // вистачає місця; інакше праворуч; інакше — нова сторінка після поточної (один крок історії). Блок не перекриває
+  // штрихи, текст, картинки й стрічки сторінки (за їхніми рамками) і не виходить за поля.
+  const insertAiText = raw => {
+    const a = aic, t = mdPlain(raw); if (!t || !a) return;
+    aicMem.current.delete(a.pi + ':' + (a.whole ? 'p' : 's'));
+    const card = edRef.current && edRef.current.querySelector('.aic'), lost = focusLost(card);
+    const m = 24 * ws0, fs = TEXT_S * ws0, lh = fs * 1.25, b = a.box, r1 = v => Math.round(v * 10) / 10;
+    const c = (pens.pen && pens.pen.favs && pens.pen.favs[0]) || INK[0][0];
+    const mk = (x, top, w) => ({ k: 'text', c, x: r1(x), y: r1(top + fs * 0.85), t, s: TEXT_S, w: r1(w) });
+    // висота блоку: рядки за тим самим переносом, що й на холсті (textLines + шрифт TEXT_FONT)
+    const hOf = w => { const s = mk(0, 0, w), bx = strokeBox(s, ws0); return bx[3] - bx[1]; };
+    const obst = [...page.strokes.map(s => strokeBox(s, ws0)), ...its.map(itemBox)];
+    const free = (x, top, w, h) => top >= m && top + h <= page.h - m && x >= m - 0.5 && x + w <= page.w - m + 0.5
+      && !obst.some(o => x < o[2] + 8 * ws0 && x + w > o[0] - 8 * ws0 && top < o[3] + 8 * ws0 && top + h > o[1] - 8 * ws0);
+    // перший вільний верх від top0 донизу: стрибаємо під перешкоду, що заважає
+    const scan = (x, top0, w, h) => {
+      let top = top0;
+      for (let n = 0; n < 60 && top + h <= page.h - m; n++) {
+        if (free(x, top, w, h)) return top;
+        const blk = obst.filter(o => x < o[2] + 8 * ws0 && x + w > o[0] - 8 * ws0 && top < o[3] + 8 * ws0 && top + h > o[1] - 8 * ws0);
+        top = blk.length ? Math.max(...blk.map(o => o[3])) + 8 * ws0 + 0.5 : top + lh;
+      }
+      return null;
+    };
+    const maxW = Math.min(page.w * 0.6, page.w - 2 * m), minW = Math.min(maxW, Math.max(page.w * 0.28, 240 * ws0));
+    let spot = null;
+    if (b) {
+      // 1) під виділенням: від лівого краю виділення, ширина до 60 % сторінки
+      const x1 = Math.max(m, Math.min(b[0], page.w - m - maxW)), w1 = Math.min(maxW, page.w - m - x1), h1 = hOf(w1), t1 = scan(x1, b[3] + m, w1, h1);
+      if (t1 != null) spot = [x1, t1, w1];
+      // 2) праворуч від виділення: від його верху вниз
+      if (!spot && page.w - m - (b[2] + m) >= minW) {
+        const x2 = b[2] + m, w2 = Math.min(maxW, page.w - m - x2), h2 = hOf(w2), t2 = scan(x2, Math.max(m, b[1]), w2, h2);
+        if (t2 != null) spot = [x2, t2, w2];
+      }
+    } else {
+      // уся сторінка: від центру видимої частини вниз, потім від верху сторінки
+      const vc = visCenter(), w0 = maxW, x0 = Math.max(m, Math.min(page.w - m - w0, vc.x - w0 / 2)), h0 = hOf(w0);
+      const t0 = scan(x0, Math.max(m, vc.y - h0 / 2), w0, h0); const tt = t0 != null ? t0 : scan(x0, m, w0, h0);
+      if (tt != null) spot = [x0, tt, w0];
+    }
+    if (lost) focusTo(() => selAskBtn.current, () => aicRet.current, barBtn('ai'), toolFocus);
+    setAic(null); setSel(null); // виділення знімаємо: меню не закриває вставлений текст, ⌘Z одразу прибирає вставку
+    const undo = { label: tr("@undo:Скасувати"), run: () => swap(hist, redo) };
+    if (spot) {
+      pushHist(); setPage({ ...page, strokes: [...page.strokes, mk(spot[0], spot[1], spot[2])] });
+      setToast({ text: tr("Відповідь вставлено на сторінку"), ms: 6000, act: undo });
+      return;
+    }
+    // 3) нова сторінка після поточної: той самий шаблон, блок угорі ліворуч на всю ширину між полями
+    const at = pi + 1, wN = page.w - 2 * m, sN = mk(m, m, wN);
+    pgApply(ps => [...ps.slice(0, at), { ...blankLike(ps[pi]), strokes: [sN] }, ...ps.slice(at)], at, pi);
+    setToast({ text: tr("Відповідь вставлено на нову сторінку") + ' ' + tr("с.") + ' ' + (at + 1), ms: 6000, act: undo });
+  };
+  const continueChat = (msgs, ctxOn) => {
+    const a = aic; if (!a) return; aicMem.current.delete(a.pi + ':' + (a.whole ? 'p' : 's')); setAic(null);
+    askAI({ ...(ctxOn && a.crop ? { sel: a.crop } : {}), msgs: msgs.map(m => ({ role: m.role, text: m.text })) });
+  };
+  const inlineCards = () => { const a = aic; setAic(null); if (a && !a.whole && selOk) askSel(tr("Зроби картки з виділеного")); else askAI({ text: tr("Зроби картки з цієї сторінки.") }); };
+  useLayoutEffect(() => {
+    const el = menuRef.current; if (!el) return; const w = el.offsetWidth, h = el.offsetHeight; if (w !== msz.w || h !== msz.h) setMsz({ w, h });
+    if (focusMenu.current) { focusMenu.current = false; const b = el.querySelector('button'); if (b) b.focus({ preventScroll: true }); }
+  });
   const straighten = s => { const q = s.p; s.p = [q[0], q[1], q[q.length - 2], q[q.length - 1]]; if (s.pr) s.pr = [s.pr[0], s.pr[s.pr.length - 1]]; s.straight = true; };
   // ===== Скасувати / Повторити з відгуком (тап двома / трьома пальцями, кнопка в тості) =====
   // Спершу закриваємо верхній шар: поповер, потім виділення ласо; лише тоді — крок історії (ipad-interactions 1.4)
   const gUndo = dir => {
     if (pop) { setPop(null); return; }
+    if (aic) { setAic(null); return; }
     if (dir === 'undo' && (selOk || pasteAt)) { setSel(null); setPasteAt(null); setToast({ text: tr("Виділення знято"), ms: 1500 }); return; }
     const ok = dir === 'undo' ? swap(hist, redo) : swap(redo, hist);
     if (!ok) { setToast({ text: dir === 'undo' ? tr("Нема чого скасовувати") : tr("Нема чого повторювати"), ms: 1500 }); return; }
@@ -722,7 +1215,7 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
       strokes = v ? page.strokes.map(s => (s === t.edit ? { ...s, t: v, x: r1(t.x), y: r1(t.y), w: r1(t.w) } : s)) : page.strokes.filter(s => s !== t.edit);
     } else if (v) strokes = [...page.strokes, { k: 'text', c: color, x: r1(t.x), y: r1(t.y), t: v, s: t.s, w: r1(t.w) }];
     if (!strokes) return null;
-    hist.current.push({ pi, strokes: page.strokes }); if (hist.current.length > 40) hist.current.shift(); redo.current = [];
+    pushHist();
     setPage({ ...page, strokes });
     return { ...d, pages: d.pages.map((q, i) => (i === pi ? { ...page, strokes } : q)) };
   };
@@ -767,6 +1260,10 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
       if (e.pointerType === 'mouse' && e.button === 0) { const el = boxRef.current; gest.current = { pan: true, mouse: true, active: true, m0: [e.clientX, e.clientY], sl: el.scrollLeft, st: el.scrollTop }; try { cvRef.current.setPointerCapture(e.pointerId); } catch (er) {} }
       return;
     }
+    // дотик до стрічки (перемикання, 8) розпізнаємо на pointerup; другий палець, рух чи довге натискання скасовують
+    if (!(e.pointerType === 'touch' && performance.now() < penUntil.current)) tapC.current = touches.current.size ? null : { id: e.pointerId, type: e.pointerType, cx: e.clientX, cy: e.clientY, t: e.timeStamp };
+    // інший інструмент: дотик до холста знімає виділення (картинку щойно вставили — вона виділена за будь-якого інструмента)
+    if (sel && tool !== 'lasso' && !touches.current.size) setSel(null);
     if (e.pointerType === 'pen' && lsGet('helper-penonly') == null) {
       // перший дотик стилусом: вмикаємо «лише стилус», палець далі гортає сторінку
       setPenOnly(true); lsSet('helper-penonly', '1'); setToast(tr("Стилус виявлено: пальцем тепер можна гортати й масштабувати. Змінити — у налаштуваннях інструмента."));
@@ -789,7 +1286,8 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
       const el = boxRef.current;
       if (touches.current.size >= 2) {
         // молодий штрих (< 150 мс і < 10 px) — початок жесту двома пальцями: відкидаємо без запису в історію
-        if (cur.current) { cur.current = null; curMeta.current = null; clearTimeout(holdT.current); clearLasso(); renderPage(g2d(), page, imgRef.current); }
+        tapC.current = null;
+        if (cur.current) { cur.current = null; curMeta.current = null; clearTimeout(holdT.current); clearLasso(); rp(g2d(), page); }
         textPress.current = null;
         const [a, b] = [...touches.current.values()], prev = gest.current;
         gest.current = { d0: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, z0: zoom, m0: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], active: !!(prev && !prev.pan && prev.active) };
@@ -805,12 +1303,13 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
     if (tool === 'lasso') {
       // нова петля: попереднє виділення знімається; довге натискання на місці (0,55 с) — «Вставити», якщо буфер не порожній
       setSel(null); setPasteAt(null);
-      const st = { lasso: [x, y] }; cur.current = st; if (lassoRef.current) lassoRef.current.setAttribute('points', x + ',' + y);
+      const st = { lasso: [x, y], rect: lmode === 'rect' }; cur.current = st; if (lassoRef.current) lassoRef.current.setAttribute('points', x + ',' + y);
       clearTimeout(holdT.current);
       if (CLIP) holdT.current = setTimeout(() => { if (cur.current === st && pathLen(st.lasso) < 12 * ws0) { cur.current = null; clearLasso(); setPasteAt({ x, y }); } }, 550);
       return;
     }
     if (tool === 'eraser') { cur.current = { erase: true }; eraseAt(x, y); return; }
+    if (tool === 'tape') { cur.current = { tape: [x, y, x, y] }; return; }
     const ws = page.w / 1200, snap = ruler.on ? rulerSnap(ruler, x, y, 40 * ws) : null;
     if (snap) { x = snap.x; y = snap.y; }
     if (tool === 'shape') { cur.current = { k: shape, c: color, w: wd, p: [x, y, x, y], lock: !!snap && (shape === 'line' || shape === 'arrow') }; return; }
@@ -832,6 +1331,7 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
     // перо або миша без натиску — hover: лише прев'ю кінчика
     if ((e.pointerType === 'pen' || e.pointerType === 'mouse') && e.buttons === 0) { onHover(e); return; }
     if (e.pointerType === 'touch' && ignored.current.has(e.pointerId)) return;
+    const tq = tapC.current; if (tq && tq.id === e.pointerId && Math.hypot(e.clientX - tq.cx, e.clientY - tq.cy) > GESTURE.TAP_SLOP) tapC.current = null;
     const T = tg.current;
     if (e.pointerType === 'touch' && T && !T.moved) { const s0 = T.starts.get(e.pointerId); if (s0 && Math.hypot(e.clientX - s0[0], e.clientY - s0[1]) > GESTURE.TAP_SLOP) T.moved = true; }
     const cm = curMeta.current; if (cm && cm.pid === e.pointerId && !cm.far && Math.hypot(e.clientX - cm.x, e.clientY - cm.y) >= GESTURE.STROKE_YOUNG_PX) cm.far = true;
@@ -870,14 +1370,22 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
     const s = cur.current; if (!s) return;
     const [x, y] = pos(e);
     if (s.erase) { eraseAt(x, y); return; }
+    if (s.tape) {
+      s.tape[2] = x; s.tape[3] = y;
+      if (!s.raf) s.raf = requestAnimationFrame(() => { s.raf = 0; if (cur.current !== s) return; const tt = tapeFrom(s.tape); rp(g2d(), tt ? { ...page, items: [...its, tt] } : page); });
+      return;
+    }
     if (s.lasso) {
-      const q = s.lasso; if (Math.hypot(x - q[q.length - 2], y - q[q.length - 1]) < 3) return;
+      const q = s.lasso;
+      // прямокутне ласо: петля — прямокутник від точки дотику до пера
+      if (s.rect) { s.lasso = [q[0], q[1], x, y]; if (lassoRef.current) lassoRef.current.setAttribute('points', rectPoly(s.lasso).join(' ') + ' ' + q[0] + ',' + q[1]); return; }
+      if (Math.hypot(x - q[q.length - 2], y - q[q.length - 1]) < 3) return;
       q.push(x, y); if (lassoRef.current) lassoRef.current.setAttribute('points', q.join(' '));
       return;
     }
     const g2 = g2d(), ws = page.w / 1200, img = imgRef.current;
-    if (s.k) { let ex = x, ey = y; if (s.lock) { const q = rulerProject(ruler, x, y); ex = q.x; ey = q.y; } s.p[2] = ex; s.p[3] = ey; renderPage(g2, page, img, s); return; }
-    if (s.straight) { let ex = x, ey = y; if (s.lock) { const q = rulerProject(ruler, x, y); ex = q.x; ey = q.y; } s.p = [s.p[0], s.p[1], ex, ey]; renderPage(g2, page, img, s); return; }
+    if (s.k) { let ex = x, ey = y; if (s.lock) { const q = rulerProject(ruler, x, y); ex = q.x; ey = q.y; } s.p[2] = ex; s.p[3] = ey; rp(g2, page, s); return; }
+    if (s.straight) { let ex = x, ey = y; if (s.lock) { const q = rulerProject(ruler, x, y); ex = q.x; ey = q.y; } s.p = [s.p[0], s.p[1], ex, ey]; rp(g2, page, s); return; }
     const evs = e.pointerType === 'pen' && e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     let added = false;
     for (const ev of evs) {
@@ -888,13 +1396,13 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
       qq.push(px, py); added = true;
       if (s.pr) s.pr.push(ev.pointerType === 'pen' && pressure ? pressureOf(ev) : synthPressure(s.pr[s.pr.length - 1], dist, s.lt != null ? ev.timeStamp - s.lt : 8));
       s.lt = ev.timeStamp;
-      if (s.a < 1 || isHl(s)) renderPage(g2, page, img, s);
+      if (s.a < 1 || isHl(s)) rp(g2, page, s);
       else { g2.save(); g2.lineCap = 'round'; g2.lineJoin = 'round'; drawSeg(g2, s, ws, qq.length / 2 - 1, true); g2.restore(); }
     }
     // виділювач: затримали перо в кінці лінії на 0,5 с — лінія вирівнюється
     if (added && s.u) {
       clearTimeout(holdT.current);
-      holdT.current = setTimeout(() => { if (cur.current !== s || s.straight || s.p.length < 6) return; straighten(s); renderPage(g2, page, img, s); }, 500);
+      holdT.current = setTimeout(() => { if (cur.current !== s || s.straight || s.p.length < 6) return; straighten(s); rp(g2, page, s); }, 500);
     }
   };
   const up = e => {
@@ -915,20 +1423,44 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
       } else if (gest.current && !gest.current.pan && touches.current.size < 2) { const g = gest.current; gest.current = null; if (g.active) endPinch(g); }
     }
     clearTimeout(holdT.current);
+    // дотик до стрічки: палець — за будь-якого інструмента (крім Ласо, Тексту, Руки), Pencil / миша — лише зі «Стрічкою»
+    const tc0 = tapC.current; tapC.current = null;
+    if (tc0 && e && !cancel && tc0.id === e.pointerId && e.timeStamp - tc0.t < 400 && tool !== 'lasso' && tool !== 'text' && (tc0.type === 'touch' || tool === 'tape')) {
+      const [x, y] = pos(e), hit = itemAt(page, x, y, 'tape', 14 / scNow);
+      if (hit) {
+        const s0 = cur.current; cur.current = null; curMeta.current = null;
+        if (s0 && s0.erase && s0.snap) setD(o => ({ ...o, pages: s0.snap })); // гумка вже стерла під пальцем — повертаємо
+        togTape(hit.id); rp(g2d(), page); return;
+      }
+    }
     const tp = textPress.current;
     if (tp && e && tp.id === e.pointerId) { textPress.current = null; if (!cancel && !tp.moved) textTap(tp); }
     const s = cur.current; cur.current = null; curMeta.current = null; if (!s) return;
-    if (s.lasso) { clearLasso(); finishLasso(s.lasso); return; }
-    if (s.erase) { if (s.snap) { hist.current.push({ pi, strokes: s.snap }); redo.current = []; } return; }
-    if (s.k && Math.hypot(s.p[2] - s.p[0], s.p[3] - s.p[1]) < 4) { renderPage(g2d(), page, imgRef.current); return; }
+    if (s.lasso) { clearLasso(); if (!cancel) finishLasso(s.lasso, s.rect); return; }
+    if (s.erase) { if (s.snap) pushHist(s.snap); return; }
+    if (s.tape) {
+      if (s.raf) cancelAnimationFrame(s.raf);
+      const tt = cancel ? null : tapeFrom(s.tape);
+      if (!tt) { rp(g2d(), page); return; }
+      tt.id = newItemId(); setItems([...its, tt], tr("Стрічку додано")); setLastIT('tape'); return;
+    }
+    if (s.k && Math.hypot(s.p[2] - s.p[0], s.p[3] - s.p[1]) < 4) { rp(g2d(), page); return; }
     // виділювач: майже пряму лінію вирівнюємо автоматично
     if (s.u && !s.straight && nearlyStraight(s.p, page.w / 1200)) straighten(s);
     const { lock, lt, straight, ...clean } = s;
     commit(clean);
   };
   // повертає true, якщо крок виконано (для тосту «Нема чого скасовувати»); сторінки — з dRef, бо swap викликає й кнопка тосту зі старого рендера
-  const swap = (from, to) => { const h = from.current.pop(); if (!h) return false; to.current.push({ pi: h.pi, strokes: dRef.current.pages[h.pi].strokes }); setD(o => ({ ...o, pages: o.pages.map((q, i) => i === h.pi ? { ...q, strokes: h.strokes } : q) })); return true; };
-  const goPage = n => { commitText(); const k = Math.max(0, Math.min(d.pages.length - 1, n)); setPi(k); hist.current = []; redo.current = []; if (boxRef.current) boxRef.current.scrollTop = 0; say(tr("Сторінка") + ' ' + (k + 1) + ' ' + tr("з") + ' ' + d.pages.length); };
+  // Крок відновлює весь масив сторінок (штрихи, об'єкти, склад і порядок сторінок) і переходить на сторінку, де була дія.
+  const swap = (from, to) => {
+    const h = from.current.pop(); if (!h) return false;
+    to.current.push({ pi: h.pa, pages: dRef.current.pages, pa: h.pi });
+    const k = Math.max(0, Math.min(h.pages.length - 1, h.pi));
+    setD(o => ({ ...o, pages: h.pages })); setSel(null);
+    if (k !== piRef.current) { setPi(k); say(tr("Сторінка") + ' ' + (k + 1) + ' ' + tr("з") + ' ' + h.pages.length); }
+    return true;
+  };
+  const goPage = n => { commitText(); const k = Math.max(0, Math.min(d.pages.length - 1, n)); setPi(k); if (boxRef.current) boxRef.current.scrollTop = 0; say(tr("Сторінка") + ' ' + (k + 1) + ' ' + tr("з") + ' ' + d.pages.length); };
   const placeRuler = () => {
     const el = boxRef.current, sc = (fit.w * zoom) / page.w;
     return { on: true, x: (el.scrollLeft + el.clientWidth * 0.12) / sc, y: (el.scrollTop + el.clientHeight * 0.4) / sc, a: 0, len: Math.min(page.w * 0.85, (el.clientWidth * 0.76) / sc) };
@@ -936,11 +1468,12 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
   const toggleRuler = () => setRuler(r => (r.on ? { ...r, on: false } : placeRuler()));
   // повторний дотик до активного інструмента — його налаштування
   const pickTool = k => {
+    if (k === 'image') { openPop('image'); return; } // «Зображення» — разова дія (меню), інструмент не змінюється
     if (k === tool && k !== 'hand') { openPop('style'); return; }
     selectTool(k);
   };
   // зміна інструмента: спершу зафіксувати текст на холсті
-  const selectTool = k => { commitText(); spaceTool.current = null; setTool(k); setPop(null); };
+  const selectTool = k => { if (k === 'image') { setPop('image'); return; } commitText(); spaceTool.current = null; setTool(k); setPop(null); if (k !== 'lasso') setSel(null); if (IT.includes(k)) setLastIT(k); };
   // «Ручка ↔ Гумка» (клавіша X і кнопка; заміна подвійного дотику Apple Pencil, якого у вебі немає)
   const swapPE = () => {
     if (tool === 'eraser') { selectTool(TOOLCFG[prevDraw.current] && prevDraw.current !== 'text' ? prevDraw.current : 'pen'); return 'pen'; }
@@ -961,14 +1494,23 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
     const cr = host.getBoundingClientRect(), src = popSrc.current && popSrc.current.isConnected ? popSrc.current : bar;
     // права межа — край редактора або лівий край панелі Помічника поверх (768–1023), D2
     const lim = Math.min(cr.right, aiEdge()) - cr.left;
-    const br = src.getBoundingClientRect(), w = Math.max(200, Math.min(k === 'zoom' ? 260 : 400, lim - 20));
+    const br = src.getBoundingClientRect(), w = Math.max(200, Math.min(k === 'zoom' ? 260 : k === 'style' ? 400 : 320, lim - 20));
+    // кнопка плаваючої панелі: поповер відкривається в бік холста від краю закріплення (editor-v2-spec 4.3)
+    // кнопка панелі сторінок (≥560): меню сторінки відкривається праворуч від неї, над холстом
+    const fe = src.closest && src.closest('.ftb') ? tb.edge : src.closest && src.closest('.pp') && !phone ? 'left' : 'top';
+    if (fe === 'left' || fe === 'right') {
+      const left = fe === 'left' ? br.right - cr.left + 8 : br.left - cr.left - w - 8;
+      const top = Math.max(10, Math.min(cr.height - 320, br.top - cr.top - 8));
+      setPopPos({ top: Math.round(top), left: Math.round(Math.max(10, Math.min(lim - w - 10, left))), width: Math.round(w) }); return;
+    }
     const left = Math.max(10, Math.min(lim - w - 10, br.left + br.width / 2 - cr.left - w / 2));
+    if (fe === 'bottom') { setPopPos({ bottom: Math.round(cr.bottom - br.top + 8), left: Math.round(left), width: Math.round(w) }); return; }
     setPopPos({ top: Math.round(br.bottom - cr.top + 8), left: Math.round(left), width: Math.round(w) });
   }
   function openPop(k) {
     if (pop === k) { setPop(null); return; }
     const a = document.activeElement, dn = downBtn.current;
-    popSrc.current = dn && Date.now() - dn.t < 1500 ? dn.el : a && barRef.current && barRef.current.contains(a) ? a : null;
+    popSrc.current = dn && Date.now() - dn.t < 1500 ? dn.el : a && ((barRef.current && barRef.current.contains(a)) || (ftbRef.current && ftbRef.current.contains(a)) || (ppRef.current && ppRef.current.contains(a)) || (edRef.current && a.closest && a.closest(".selmenu"))) ? a : null;
     downBtn.current = null; placePop(k); setPop(k);
   }
   const popWas = useRef(null);
@@ -985,6 +1527,25 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
       if ((!a || a === document.body || !document.contains(a)) && s && s.isConnected) s.focus({ preventScroll: true });
     }
   }, [pop]);
+  // Клавіатура в поповері: Tab / Shift+Tab по колу всередині (M2: підкладка й так блокує вказівник, aria-modal);
+  // у [role=menu] — ↑↓ по колу, Home / End (M1, модель меню ARIA APG; пункти лишаються й Tab-зупинками)
+  const popKey = e => {
+    const box = e.currentTarget;
+    if (e.key === 'Tab') {
+      const f = [...box.querySelectorAll('button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])')].filter(x => x.getClientRects().length);
+      if (!f.length) return;
+      const i = f.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { e.preventDefault(); f[0].focus(); }
+      return;
+    }
+    const m = e.target.closest && e.target.closest('[role="menu"]');
+    if (!m || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const it = [...m.querySelectorAll('[role^="menuitem"]')].filter(x => !x.disabled), i = it.indexOf(e.target); if (!it.length) return;
+    e.preventDefault();
+    const j = e.key === 'Home' ? 0 : e.key === 'End' ? it.length - 1 : e.key === 'ArrowDown' ? (i + 1) % it.length : (i - 1 + it.length) % it.length;
+    it[j].focus();
+  };
   const notePopSrc = e => { const b = e.target.closest ? e.target.closest('button') : null; downBtn.current = b ? { el: b, t: Date.now() } : null; };
   useEffect(() => {
     if (!pop) return;
@@ -995,8 +1556,208 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
     const mo = new MutationObserver(r); mo.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
     return () => { window.removeEventListener('resize', r); if (ro) ro.disconnect(); mo.disconnect(); };
   }, [pop]);
-  const addPage = () => { setD(o => ({ ...o, pages: [...o.pages, { w: page.w, h: page.h, tpl: page.img ? 'blank' : page.tpl, strokes: [] }] })); setPi(d.pages.length); hist.current = []; redo.current = []; say(tr("Додано сторінку") + ' ' + (d.pages.length + 1) + ' ' + tr("з") + ' ' + (d.pages.length + 1)); };
-  const delPage = () => { if (d.pages.length < 2) return; setD(o => ({ ...o, pages: o.pages.filter((_, i) => i !== pi) })); setPi(Math.max(0, pi - 1)); hist.current = []; redo.current = []; };
+  // ===== Операції зі сторінками (editor-v2-spec 6): кожна — один крок спільної історії документа =====
+  const blankLike = (p, tpl) => ({ w: p.w, h: p.h, tpl: tpl || (p.img ? 'blank' : p.tpl || 'blank'), strokes: [] });
+  const cloneP = p => ({ ...p, strokes: p.strokes.map(s => ({ ...s })), ...(p.items ? { items: p.items.map(it => ({ ...it, id: newItemId() })) } : null) });
+  // fn(сторінки до дії) → нові сторінки; pa — поточна сторінка після дії; p0 — куди повернутися при «Скасувати»
+  const pgApply = (fn, pa, p0) => {
+    const nd = commitText(), before = (nd || dRef.current).pages;
+    const after = fn(before); if (!after) return null;
+    const e = pushHist(before, p0, pa);
+    setD(o => ({ ...o, pages: after })); setSel(null);
+    if (pa !== piRef.current) { setPi(pa); if (boxRef.current) boxRef.current.scrollTop = 0; }
+    return e;
+  };
+  const nOf = (k, n) => (k + 1) + ' ' + tr("з") + ' ' + n;
+  const insPage = (i, after, tpl) => {
+    const n = dRef.current.pages.length + 1, at = after ? i + 1 : i;
+    pgApply(ps => [...ps.slice(0, at), blankLike(ps[i], tpl), ...ps.slice(at)], at);
+    say(tr("Додано сторінку") + ' ' + nOf(at, n));
+  };
+  const addPage = () => insPage(piRef.current, true);
+  const dupPage = i => { const n = dRef.current.pages.length + 1; pgApply(ps => [...ps.slice(0, i + 1), cloneP(ps[i]), ...ps.slice(i + 1)], i + 1); say(tr("Сторінку дубльовано") + ': ' + nOf(i + 1, n)); };
+  const movePage = (from, to) => {
+    const n = dRef.current.pages.length; to = Math.max(0, Math.min(n - 1, to)); if (to === from) return;
+    pgApply(ps => { const a = [...ps]; const [x] = a.splice(from, 1); a.splice(to, 0, x); return a; }, to, from);
+    say(tr("Сторінку перенесено") + ': ' + nOf(to, n));
+  };
+  const setTpl = (i, k, all) => {
+    const ps0 = dRef.current.pages; if (!ps0.some((p, j) => (all || j === i) && !p.img && (p.tpl || 'blank') !== k)) return;
+    pgApply(ps => ps.map((p, j) => ((all || j === i) && !p.img ? { ...p, tpl: k } : p)), piRef.current);
+    say(tr("Шаблон сторінки") + ': ' + tr(TPLN[k]) + (all ? ', ' + tr("усі сторінки") : ''));
+  };
+  // Видалення без підтвердження: тост «Повернути» 8 с (6). Якщо після нього вже були інші дії — повертаємо лише цю сторінку.
+  const delPage = (i = piRef.current) => {
+    const ps0 = dRef.current.pages, n = ps0.length; if (n < 2) return;
+    const cur0 = piRef.current, gone = ps0[i], pa = i < cur0 ? cur0 - 1 : i === cur0 ? Math.max(0, i - 1) : cur0;
+    const e = pgApply(ps => ps.filter((_, j) => j !== i), pa, i); if (!e) return;
+    setToast({ text: tr("Сторінку") + ' ' + (i + 1) + ' ' + tr("видалено"), ms: 8000, act: { label: tr("Повернути"), run: () => {
+      const h = hist.current;
+      if (h[h.length - 1] === e) swap(hist, redo);
+      else if (!dRef.current.pages.includes(gone)) { const at = Math.min(i, dRef.current.pages.length); pgApply(ps => [...ps.slice(0, at), gone, ...ps.slice(at)], at); }
+      setToast({ text: tr("Сторінку повернуто"), ms: 2000 });
+    } } });
+    say(tr("Сторінку") + ' ' + (i + 1) + ' ' + tr("видалено"));
+  };
+  // Панель сторінок: меню «⋯» сторінки pgT, перенесення утриманням 350 мс (лінія вставки, автопрокрутка біля краю)
+  const [pgT, setPgT] = useState(0);
+  const [tplAll, setTplAll] = useState(false);
+  const [mvTo, setMvTo] = useState(1);
+  const ppRef = useRef(null), pgDrag = useRef(null), pgClickOff = useRef(0);
+  const [pgDragV, setPgDragV] = useState(null); // { from, to } — to: місце вставки 0..n
+  const openPgMenu = i => { setPgT(i); openPop('pgmenu'); };
+  const dropAt = (x, y) => {
+    const cells = ppRef.current ? [...ppRef.current.querySelectorAll('.pth')] : []; if (!cells.length) return 0;
+    let best = 0, bd = Infinity;
+    cells.forEach((c, i) => { const r = c.getBoundingClientRect(), dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0, dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0, dd = dx * dx + dy * dy * 4; if (dd < bd) { bd = dd; best = i; } });
+    const r = cells[best].getBoundingClientRect();
+    return best + (x > r.left + r.width / 2 ? 1 : 0);
+  };
+  const pgAuto = g => {
+    const step = () => {
+      if (pgDrag.current !== g || !g.on) return;
+      const el = ppRef.current && ppRef.current.querySelector('.pp-grid');
+      if (el && g.cy != null) { const r = el.getBoundingClientRect(), E = 56; const v = g.cy < r.top + E ? -10 : g.cy > r.bottom - E ? 10 : 0; if (v) { el.scrollTop += v; const to = dropAt(g.cx, g.cy); if (to !== g.to) { g.to = to; setPgDragV({ from: g.i, to }); } } }
+      g.raf = requestAnimationFrame(step);
+    };
+    g.raf = requestAnimationFrame(step);
+  };
+  const pgDown = (e, i) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const g = { id: e.pointerId, i, x0: e.clientX, y0: e.clientY, cx: e.clientX, cy: e.clientY, on: false, to: i, el: e.currentTarget };
+    g.t = setTimeout(() => {
+      if (pgDrag.current !== g) return;
+      g.on = true; try { g.el.setPointerCapture(g.id); } catch (er) {}
+      if (navigator.vibrate) try { navigator.vibrate(8); } catch (er) {}
+      setPgDragV({ from: i, to: i }); pgAuto(g);
+    }, 350);
+    pgDrag.current = g;
+  };
+  const pgMove = e => {
+    const g = pgDrag.current; if (!g || e.pointerId !== g.id) return;
+    if (!g.on) { if (Math.hypot(e.clientX - g.x0, e.clientY - g.y0) > 10) { clearTimeout(g.t); pgDrag.current = null; } return; }
+    e.preventDefault(); g.cx = e.clientX; g.cy = e.clientY;
+    const to = dropAt(e.clientX, e.clientY); if (to !== g.to) { g.to = to; setPgDragV({ from: g.i, to }); }
+  };
+  const pgUp = e => {
+    const g = pgDrag.current; if (!g || e.pointerId !== g.id) return;
+    pgDrag.current = null; clearTimeout(g.t); if (g.raf) cancelAnimationFrame(g.raf);
+    if (!g.on) return;
+    pgClickOff.current = Date.now(); setPgDragV(null);
+    if (e.type === 'pointerup') movePage(g.i, g.to > g.i ? g.to - 1 : g.to);
+  };
+  // під час перетягування мініатюри iOS не повинен прокручувати панель пальцем (нативний непасивний touchmove)
+  useEffect(() => {
+    const el = ppRef.current; if (!el) return;
+    const f = e => { if (pgDrag.current && pgDrag.current.on) e.preventDefault(); };
+    el.addEventListener('touchmove', f, { passive: false }); return () => el.removeEventListener('touchmove', f, { passive: false });
+  }, [thVis, tmode]);
+
+  // ===== Об'єкти на сторінці: картинки (7) і стрічки (8). Виділяються спільним ласо (sel.ids) =====
+  const fGal = useRef(null), fCam = useRef(null), fAny = useRef(null), replId = useRef(null), pasteT = useRef(null);
+  const [lastIT, setLastIT] = useState('image');
+  const updPage = (k, fn) => setD(o => ({ ...o, pages: o.pages.map((q, i) => (i === k ? fn(q) : q)) }));
+  // центр видимої частини сторінки (координати сторінки)
+  const visCenter = () => {
+    const el = boxRef.current, cv = cvRef.current; if (!el || !cv) return { x: page.w / 2, y: page.h / 2 };
+    const b = el.getBoundingClientRect(), r = cv.getBoundingClientRect(), k = page.w / r.width;
+    const x0 = Math.max(b.left, r.left), x1 = Math.min(b.right, r.right), y0 = Math.max(b.top, r.top), y1 = Math.min(b.bottom, r.bottom);
+    if (x1 <= x0 || y1 <= y0) return { x: page.w / 2, y: page.h / 2 };
+    return { x: ((x0 + x1) / 2 - r.left) * k, y: ((y0 + y1) / 2 - r.top) * k };
+  };
+  const IMG_MAX_BYTES = 25 * 1024 * 1024;
+  // Стиснення: довша сторона ≤ 2000 px; JPEG 0,85, PNG — лише якщо є прозорість (перевірка на зменшеній копії)
+  const prepItemImage = async blob => {
+    if (!blob || blob.size > IMG_MAX_BYTES) { const er = new Error('size'); er.code = blob ? 'size' : 'read'; throw er; }
+    const url = URL.createObjectURL(blob);
+    try {
+      const im = await loadImg(url), W = im.naturalWidth || im.width, H = im.naturalHeight || im.height; if (!W || !H) throw new Error('read');
+      const sc = Math.min(1, 2000 / Math.max(W, H)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(W * sc)); c.height = Math.max(1, Math.round(H * sc));
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      let alpha = false;
+      if (blob.type !== 'image/jpeg') {
+        const t = document.createElement('canvas'), k = Math.min(1, 256 / Math.max(c.width, c.height)); t.width = Math.max(1, Math.round(c.width * k)); t.height = Math.max(1, Math.round(c.height * k));
+        const tg2 = t.getContext('2d'); tg2.drawImage(c, 0, 0, t.width, t.height); const px = tg2.getImageData(0, 0, t.width, t.height).data;
+        for (let i = 3; i < px.length; i += 4) if (px[i] < 250) { alpha = true; break; }
+      }
+      const src = alpha ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.85);
+      c.width = c.height = 0;
+      return { src, nw: Math.round(W * sc), nh: Math.round(H * sc) };
+    } finally { URL.revokeObjectURL(url); }
+  };
+  // Вставка: по центру видимої частини сторінки, ширина 50 % сторінки (не більша за вихідну), одразу виділена; інструмент не змінюється
+  const insertImage = async blob => {
+    const rid = replId.current; replId.current = null;
+    const k = piRef.current;
+    setToast({ text: tr("Завантаження…"), hold: true });
+    let r;
+    try { r = await prepItemImage(blob); }
+    catch (er) { setToast({ text: er && er.code === 'size' ? tr("Зображення завелике: до 25 МБ.") : tr("Не вдалося відкрити зображення. Спробуйте JPEG, PNG або HEIC."), ms: 5000 }); return; }
+    setToast(null);
+    const p = dRef.current.pages[k]; if (!p) return;
+    const old = rid ? itemsOf(p).find(it => it.id === rid) : null;
+    let w, h, x, y;
+    if (old) { w = old.w; h = w * r.nh / r.nw; x = old.x; y = old.y + (old.h - h) / 2; }
+    else {
+      const vc = k === piRef.current ? visCenter() : { x: p.w / 2, y: p.h / 2 };
+      w = Math.min(p.w * 0.5, r.nw); h = w * r.nh / r.nw;
+      if (h > p.h * 0.8) { h = p.h * 0.8; w = h * r.nw / r.nh; }
+      x = Math.max(0, Math.min(p.w - w, vc.x - w / 2)); y = Math.max(0, Math.min(p.h - h, vc.y - h / 2));
+    }
+    const r1 = v => Math.round(v * 10) / 10;
+    const it = { id: old ? old.id : newItemId(), t: 'img', x: r1(x), y: r1(y), w: r1(w), h: r1(h), src: r.src, nw: r.nw, nh: r.nh };
+    pushHist();
+    updPage(k, q => ({ ...q, items: old ? itemsOf(q).map(o => (o.id === rid ? it : o)) : [...itemsOf(q), it] }));
+    setSel({ pi: k, items: [], ids: [it.id] }); setLastIT('image');
+    say(old ? tr("Зображення замінено") : tr("Зображення вставлено"));
+  };
+  const onPickImg = e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) insertImage(f); else replId.current = null; };
+  const canClipRead = typeof navigator !== 'undefined' && !!(navigator.clipboard && navigator.clipboard.read);
+  const pasteFromClipboard = async quiet => {
+    try {
+      const list = await navigator.clipboard.read();
+      for (const ci of list) { const t = ci.types.find(x => x.startsWith('image/')); if (t) { insertImage(await ci.getType(t)); return true; } }
+    } catch (er) {}
+    if (!quiet) setToast({ text: tr("У буфері обміну немає зображення"), ms: 2500 });
+    return false;
+  };
+  const pickImg = (ref, rid) => { replId.current = rid || null; setPop(null); if (ref.current) ref.current.click(); };
+  // ⌘V: картинка з буфера обміну (подія paste) має перевагу; без неї — внутрішній буфер ласо
+  useEffect(() => {
+    const h = e => {
+      if (exp || tinRef.current || inField(e.target) || (e.target && e.target.closest && e.target.closest('.aip'))) return;
+      clearTimeout(pasteT.current);
+      const f = [...((e.clipboardData && e.clipboardData.items) || [])].find(x => x.kind === 'file' && /^image\//.test(x.type));
+      if (f) { e.preventDefault(); insertImage(f.getAsFile()); return; }
+      if (CLIP) { e.preventDefault(); pasteClip(); }
+    };
+    window.addEventListener('paste', h); return () => window.removeEventListener('paste', h);
+  });
+  // один об'єкт у виділенні: на задній план (картинка), опис (alt, 7) — решта дій спільна з ласо
+  const itBack = () => { const it = selOne; if (!it) return; setItems([it, ...its.filter(q => q.id !== it.id)], tr("На задній план")); };
+  const [altTx, setAltTx] = useState('');
+  const openAlt = () => { if (!selOne) return; setAltTx(selOne.alt || ''); setSelMore(null); openPop('alt'); };
+  const saveAlt = () => {
+    const id = selOne ? selOne.id : null, v = altTx.replace(/\s+/g, ' ').trim().slice(0, 300); setPop(null); if (!id) return;
+    const it = its.find(q => q.id === id); if (!it || (it.alt || '') === v) return;
+    setItems(its.map(q => (q.id === id ? (v ? { ...q, alt: v } : (({ alt, ...o }) => o)(q)) : q)), v ? tr("Опис збережено") : tr("Опис прибрано"));
+  };
+  // Стрічки: дотик пальцем перемикає при будь-якому інструменті, Pencil — лише зі «Стрічкою» (8)
+  const togTape = id => {
+    const was = openRef.current.has(id), n = new Set(openRef.current); if (was) n.delete(id); else n.add(id);
+    openRef.current = n; setOpenT(n); say(was ? tr("Стрічка, закрита") : tr("Стрічка, відкрита"));
+  };
+  const tapes = its.filter(it => it.t === 'tape'), tapesShut = tapes.filter(it => !openT.has(it.id)).length;
+  const setAllTapes = open => { const n = new Set(openRef.current); for (const t of tapes) { if (open) n.add(t.id); else n.delete(t.id); } openRef.current = n; setOpenT(n); say(open ? tr("Усі стрічки відкрито") : tr("Усі стрічки закрито")); };
+  const tapC = useRef(null);
+  // смуга стрічки з двох точок: товщина — з налаштувань, кут ±4° прилипає до горизонталі
+  const tapeFrom = q => {
+    const L = Math.hypot(q[2] - q[0], q[3] - q[1]); if (L < 8 * ws0) return null;
+    let a = Math.atan2(q[3] - q[1], q[2] - q[0]); if (Math.abs(a) < 4 * Math.PI / 180 || Math.abs(Math.abs(a) - Math.PI) < 4 * Math.PI / 180) a = 0;
+    const th = wd * ws0; // поточна товщина «Стрічки» (16 / 28 / 44 px сторінки)
+    const cx = (q[0] + q[2]) / 2, cy = (q[1] + q[3]) / 2, c = color, r1 = v => Math.round(v * 100) / 100;
+    return { id: 'tmp', t: 'tape', x: r1(cx - L / 2), y: r1(cy - th / 2), w: r1(L), h: r1(th), ...(a ? { r: r1(a) } : null), c, e: tapeEdge(c) };
+  };
   // ===== Клавіатура редактора (ipad-interactions 5.2): реєстр shortcuts.js, клавіші — за e.code =====
   // e.code, а не e.key: на українській розкладці e.key для Z — «я», і ⌘Z / ⌘C / ⌘V раніше не спрацьовували.
   // У полях введення (назва, текст на сторінці, поповери) скорочення редактора не перехоплюються.
@@ -1013,19 +1774,27 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
       // фокус у панелі Помічника: клавіші редактора не діють (a11y #12)
       if (e.target && e.target.closest && e.target.closest('.aip')) return;
       if (e.code === 'Escape' && pop) { setPop(null); return; }
+      // ⌘J — картка Помічника на сторінці: для виділення або для всієї сторінки (editor-ai-inline-spec 2.1); повторно — закрити
+      if (e.code === 'KeyJ' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && onAsk) { e.preventDefault(); if (aic) closeInline(null); else { commitText(); openInline(!selOk); } return; }
+      if (e.code === 'Escape' && aic) { e.preventDefault(); closeInline(null); return; }
+      if (e.code === 'Escape' && !tinRef.current && !inField(e.target) && ((tmode === 'over' && thOver) || (tmode === 'strip' && strip))) { e.preventDefault(); closePP(); return; }
       if (tinRef.current || inField(e.target) || pop) return;
+      // m7: клавішу вже обробив рядок вкладок (Delete закриває вкладку) або меню / рамка виділення (стрілки, + / −)
+      if (e.defaultPrevented) return;
       const sc = scFind(e, ['ed', 'lasso']); if (!sc) return;
+      if ((sc.id === 'del' || sc.id === 'unsel') && e.target && e.target.closest && e.target.closest('[role="tablist"]')) return;
       // однолітерні — лише на iPad (вікно ≥768, там же вимикач у Налаштуваннях, WCAG 2.1.4) і не на кнопці (пробіл натискає кнопку)
       if (sc.one && (!oneKeysOn() || window.innerWidth < 768 || (sc.id === 'hand' && e.target.closest && e.target.closest('button, a, [role="button"]')))) return;
       if (e.repeat && !sc.rep) { if (sc.id === 'hand') e.preventDefault(); return; }
       const run = f => { e.preventDefault(); f(); };
       switch (sc.id) {
-        case 'unsel': if (selOk || pasteAt || selPal) run(() => { if (selPal) setSelPal(false); else { setSel(null); setPasteAt(null); } }); return;
-        case 'del': if (selOk) run(selDelete); return;
+        case 'unsel': if (selOk || pasteAt || selPal) run(() => { if (selPal) setSelPal(false); else { if (selOk) selFocusBack(); setSel(null); setPasteAt(null); } }); return;
+        case 'del': if (selOk && !selArea) run(selDelete); return;
         case 'copy': if (selOk) run(selCopy); return;
         case 'cut': if (selOk) run(() => { selCopy(); selDelete(); }); return;
         case 'dup': if (selOk) run(selDup); return;
-        case 'paste': if (CLIP) run(() => pasteClip()); return;
+        // ⌘V: не перехоплюємо — чекаємо подію paste (картинка з буфера); якщо її немає (Safari без фокуса в полі) — буфер ласо або Clipboard API
+        case 'paste': clearTimeout(pasteT.current); pasteT.current = setTimeout(() => { if (CLIP) pasteClip(); else if (canClipRead) pasteFromClipboard(true); }, 120); return;
         case 'selall': if (tool === 'lasso') run(selectAll); return;
         case 'undo': run(() => swap(hist, redo)); return;
         case 'redo': run(() => swap(redo, hist)); return;
@@ -1063,14 +1832,18 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
       } catch (e) {}
     }, 'image/png');
   };
-  const close = async () => { const nd = commitText() || d; try { const t = await makeThumb(nd); await flush({ thumb: t }, nd); } catch (e) {} onClose(); };
+  // leave — зберегти документ (з мініатюрою) перед виходом або перемиканням вкладки; close — вийти в Матеріали (вкладки лишаються)
+  const leave = async () => { const nd = commitText() || d; try { const t = await makeThumb(nd); await flush({ thumb: t }, nd); } catch (e) {} };
+  const close = async () => { await leave(); onClose(); };
+  if (apiRef) apiRef.current = { leave };
   // Помічник: посилання [с. N] у відповіді відкриває цю сторінку (jump = { page, t })
   useEffect(() => { if (jump && jump.page) goPage(jump.page - 1); }, [jump]);
   // «Помічник» у шапці: на iPad (вікно ≥768) — права панель (≥1024 поруч, 768–1023 поверх; документ лишається відкритим, I4),
   // на телефоні — зберегти, закрити й перейти у вкладку. Повторне натискання при відкритій панелі — закрити її.
   // extra: { sel: { x, y, w, h } — область ласо, text — заготовка запиту (без автонадсилання) }
   const askAI = async extra => {
-    const info = { id: d.id, title: d.title, type: d.type, page: pi + 1, pages: d.pages.length, ...(extra && extra.sel ? extra : {}) };
+    // extra: sel (область), text (заготовка), msgs (розмова з картки на сторінці → нова розмова в панелі)
+    const info = { id: d.id, title: d.title, type: d.type, page: pi + 1, pages: d.pages.length, ...(extra || {}) };
     if (window.matchMedia('(min-width:768px)').matches) { flush().catch(() => {}); onAsk(info); return; }
     await close(); onAsk(info);
   };
@@ -1081,46 +1854,48 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
   const toolIcon = k => (k === 'shape' ? shape : k);
   const isHlTool = ctool === 'hl';
   const pal = isHlTool ? HL_INK : INK;
-  const dotOf = w => Math.max(3, Math.min(22, Math.round(w * (isHlTool ? 0.55 : ctool === 'shape' ? 1.6 : 1.2))));
-  // ряд «улюблені кольори + 3 товщини + лінійка + налаштування» для поточного інструмента
+  const dotOf = w => Math.max(3, Math.min(22, Math.round(w * (isHlTool ? 0.55 : ctool === 'tape' ? 0.45 : ctool === 'shape' ? 1.6 : 1.2))));
+  const oneOn = oneKeysOn();
+  const kt = (label, id) => withKey(label, id, oneOn);
+  const ka = id => { const x = scById(id); return x && (!x.one || oneOn) ? x.k[0].replace('Mod', 'Meta').replace(/Key|Digit/, '') : undefined; };
+  // ===== Стиль у панелі (editor-v2-spec 4.3): повний і згорнутий варіант. Класи x-* ховає @container desk за порогами розділу 5 =====
   const favRow = <>{tc.favs.map((c, i) => <button key={i} className="fav" aria-pressed={tc.slot === i} aria-label={tr("Колір") + ' ' + (i + 1) + ': ' + colorName(c)} title={colorName(c)}
     onClick={() => { if (tool === 'hand' || tool === 'eraser') setTool(ctool); if (tc.slot === i) openPop('style'); else upd(ctool, { slot: i }); }}><i style={{ background: c }} /></button>)}</>;
   const widthRow = <>{wset.map((w, i) => <button key={i} className="wbtn" aria-pressed={wi === i} aria-label={tr("Товщина") + ': ' + tr(WN[i])} title={tr(WN[i])}
     onClick={() => { if (wi === i) openPop('style'); else setWi(i); }}><i style={{ width: dotOf(w), height: dotOf(w), background: 'currentColor' }} /></button>)}</>;
-  const tuneBtn = <IB n="tune" label={tr("Налаштування інструмента")} on={pop === 'style'} popup="dialog" expanded={pop === 'style'} onClick={() => openPop('style')} />;
-  const ctxRow = tool === 'hand' ? <span className="sub edhint">{tr("Гортайте й масштабуйте сторінку")}</span>
-    : tool === 'lasso' ? <>
-      <span className="sub edhint">{selOk ? tr("Виділено") + ': ' + nObj(sel.items.length) : tr("Обведіть, щоб виділити")}</span>
-      <button className="edtb" onClick={selectAll}>{tr("Виділити все")}</button>
-      {clipOn && <button className="edtb" onClick={() => pasteClip()}><EIcon n="paste" size={18} />{tr("Вставити")}</button>}
-      {penOnly && <span className="sub edhint">{tr("Палець гортає сторінку")}</span>}</>
+  const tuneBtn = <IB n="tune" label={tool === 'eraser' ? tr("Параметри гумки") : tr("Налаштування інструмента")} on={pop === 'style'} popup="dialog" expanded={pop === 'style'} onClick={() => openPop('style')} />;
+  const curSt = <button className="curst" onClick={() => openPop('style')} aria-haspopup="dialog" aria-expanded={pop === 'style'}
+    aria-label={tr("Поточний стиль") + ': ' + colorName(color) + (ctool !== 'text' ? ', ' + tr(WN[wi]).toLowerCase() : '')} title={tr("Поточний стиль")}>
+    <i style={{ background: color }}>{ctool !== 'text' && <b style={{ width: Math.max(4, Math.min(12, dotOf(wd) / 2)), height: Math.max(4, Math.min(12, dotOf(wd) / 2)) }} />}</i></button>;
+  const bRuler = <IB n="ruler" cls="x-ruler" label={tr("Лінійка")} kbd={kt(tr("Лінійка"), 'ruler')} on={ruler.on} pressed={ruler.on} onClick={toggleRuler} />;
+  // Т2: 3 товщини → одна кнопка «Товщина» (поточна товщина + уголок «є налаштування»)
+  const wOne = <button className="wbtn wb1 x-w1" onClick={() => openPop('style')} aria-haspopup="dialog" aria-expanded={pop === 'style'} aria-label={tr("Товщина") + ': ' + tr(WN[wi])} title={tr("Товщина")}>
+    <i style={{ width: dotOf(wd), height: dotOf(wd), background: 'currentColor' }} /></button>;
+  // Ласо в панелі (editor-v2-spec 9): форма петлі · «Що виділяти ▾» · Виділити все · Вставити
+  const lfAll = lf.s && lf.t && lf.i && lf.tp, lfDef = lf.s && lf.t && lf.i && !lf.tp, lfN = [lf.s, lf.t, lf.i, lf.tp].filter(Boolean).length;
+  const lfLbl = lfAll ? tr("Усе") : lfDef ? tr("Без стрічок") : lfN + ' ' + tr("з") + ' 4';
+  // D17: у панелі — коротка підпись («Усе» / «3/4»), повна — в aria-label і поповері
+  const lfShort = lfAll ? tr("Усе") : lfN + '/4';
+  const bLf = <button type="button" className="lfb" aria-haspopup="dialog" aria-expanded={pop === 'lassof'} onClick={() => openPop('lassof')} aria-label={tr("Що виділяти") + ': ' + lfLbl} title={tr("Що виділяти") + ': ' + lfLbl}><span>{lfShort}</span><EIcon n="chevD" size={16} /></button>;
+  // D09: форма петлі — сегмент у стилі панелі (--segon), акцент лишається лише на активному інструменті
+  const styleFull = tool === 'lasso' ? <><div className="seg edseg lseg" role="group" aria-label={tr("Форма ласо")}>{[['free', 'lasso', 'Довільне ласо'], ['rect', 'lassoR', 'Прямокутне ласо']].map(([k, ic, n]) => <button key={k} type="button" className={lmode === k ? 'on' : ''} aria-pressed={lmode === k} aria-label={tr(n)} title={tr(n)} onClick={() => pickLmode(k)}><EIcon n={ic} /></button>)}</div>
+    {bLf}<IB n="selall" label={tr("Виділити все")} onClick={selectAll} />{clipOn && <IB n="paste" label={tr("Вставити")} onClick={() => pasteClip()} />}</>
     : tool === 'eraser' ? <>
-      <div className="seg edseg" role="group" aria-label={tr("Режим гумки")}>{[['stroke', 'Штрих'], ['point', 'Точково']].map(([k, n]) => <button key={k} className={er.mode === k ? 'on' : ''} aria-pressed={er.mode === k} onClick={() => upd('eraser', { mode: k })}>{tr(n)}</button>)}</div>
-      {er.sizes.map((w, i) => <button key={i} className="wbtn" aria-pressed={er.wi === i} aria-label={tr("Розмір гумки") + ': ' + tr(['Малий', 'Середній', 'Великий'][i])} onClick={() => upd('eraser', { wi: i })}><i className="ring" style={{ width: 6 + i * 6, height: 6 + i * 6 }} /></button>)}
-      {tuneBtn}</>
-    : <>{favRow}{tool !== 'text' && <><span className="edsep" aria-hidden="true" />{widthRow}<IB n="ruler" label={tr("Лінійка")} on={ruler.on} pressed={ruler.on} onClick={toggleRuler} /></>}{tuneBtn}</>;
-  // Згорнутий стиль (ширина редактора 560–839, I1): «Поточний стиль» (поповер зі стилем) + Лінійка; ряд ніколи не прокручується
-  const curRow = tool === 'hand' ? null
-    : tool === 'lasso' ? <><IB n="selall" label={tr("Виділити все")} onClick={selectAll} />{clipOn && <IB n="paste" label={tr("Вставити")} onClick={() => pasteClip()} />}</>
-    : tool === 'eraser' ? tuneBtn
-    : <><button className="curst" onClick={() => openPop('style')} aria-haspopup="dialog" aria-expanded={pop === 'style'}
-        aria-label={tr("Поточний стиль") + ': ' + colorName(color) + (ctool !== 'text' ? ', ' + tr(WN[wi]).toLowerCase() : '')} title={tr("Поточний стиль")}>
-        <i style={{ background: color }}>{ctool !== 'text' && <b style={{ width: Math.max(4, Math.min(12, dotOf(wd) / 2)), height: Math.max(4, Math.min(12, dotOf(wd) / 2)) }} />}</i></button>
-      {tool !== 'text' && <IB n="ruler" label={tr("Лінійка")} on={ruler.on} pressed={ruler.on} onClick={toggleRuler} />}</>;
+      <div className="seg edseg" role="group" aria-label={tr("Режим гумки")}>{[['stroke', 'Штрих'], ['point', 'Точково']].map(([k, n]) => <button key={k} type="button" className={er.mode === k ? 'on' : ''} aria-pressed={er.mode === k} onClick={() => upd('eraser', { mode: k })}>{tr(n)}</button>)}</div>
+      {er.sizes.map((w, i) => <button key={i} type="button" className="wbtn" aria-pressed={er.wi === i} aria-label={tr("Розмір гумки") + ': ' + tr(['Малий', 'Середній', 'Великий'][i])} onClick={() => upd('eraser', { wi: i })}><i className="ring" style={{ width: 6 + i * 6, height: 6 + i * 6 }} /></button>)}
+      {/* D01: «Параметри гумки» в повному вигляді не дублюємо — повторний дотик до «Гумки» відкриває налаштування */}</>
+    : <>{favRow}{ctool !== 'text' && <><span className="g8" aria-hidden="true" /><span className="tgrp x-w3">{widthRow}</span>{wOne}{bRuler}</>}</>;
+  const styleCur = tool === 'lasso' ? <IB n={lmode === 'rect' ? 'lassoR' : 'lasso'} label={tr("Параметри ласо")} popup="dialog" expanded={pop === 'lassof'} onClick={() => openPop('lassof')} /> : tool === 'eraser' ? tuneBtn : curSt;
   const stylusTg = <button className={'tg' + (penOnly ? ' on' : '')} aria-pressed={penOnly} onClick={togglePenOnly}><span>{tr("Малювати лише стилусом")}<small className="tgsub">{tr("Палець гортає й масштабує сторінку")}</small></span><b>{penOnly ? '✓' : ''}</b></button>;
 
-  // кнопки ряду документа (порядок у DOM задає wideBar)
-  const bCheck = <IB n="check" label={tr("Готово")} onClick={close} />;
-  const bPages = <IB n="pages" label={tr("Сторінки")} on={thVis} pressed={tmode === 'strip' ? undefined : thVis} onClick={togThumbs} />;
-  const oneOn = oneKeysOn();
-  const kt = (label, id) => withKey(label, id, oneOn);
-  const ka = id => { const x = scById(id); return x && (!x.one || oneOn) ? x.k[0].replace('Mod', 'Meta').replace(/Key|Digit/, '') : undefined; };
+  // ===== Рядок документа (editor-v2-spec 3): Матеріали · Сторінки | Скасувати · Повторити … Масштаб · Поділитися · Помічник · Ще =====
+  const bLib = <IB n="library" label={tr("Матеріали")} onClick={close} />;
+  const bPages = <IB n="pages" dk="pages" label={tr("Сторінки")} on={thVis} pressed={tmode === 'strip' ? undefined : thVis} onClick={togThumbs} />;
+  const canRedo = redo.current.length > 0;
   const bUndo = <IB n="undo" label={tr("@undo:Скасувати")} kbd={kt(tr("@undo:Скасувати"), 'undo')} kbdAria={ka('undo')} onClick={() => swap(hist, redo)} />;
-  const bRedo = <IB n="redo" label={tr("Вперед")} kbd={kt(tr("Вперед"), 'redo')} kbdAria="Meta+Shift+Z" onClick={() => swap(redo, hist)} />;
-  // «Ручка ↔ Гумка» поруч зі скасуванням — швидкий доступ лівою рукою (заміна подвійного дотику Pencil); лише в ряду ≥560
-  const bSwap = <IB n="swap" label={tr("Ручка ↔ Гумка")} kbd={kt(tr("Ручка ↔ Гумка"), 'swapPE')} kbdAria={ka('swapPE')} on={tool === 'eraser'} pressed={tool === 'eraser'} onClick={() => { swapPE(); }} />;
+  const bRedo = <button className={'ib' + (canRedo ? '' : ' dis')} aria-disabled={canRedo ? undefined : 'true'} aria-label={tr("Повторити")} title={kt(tr("Повторити"), 'redo')} aria-keyshortcuts="Meta+Shift+Z" onClick={() => { if (canRedo) swap(redo, hist); }}><EIcon n="redo" /></button>;
   // прев'ю кінчика: форма й розмір — з інструмента, кольору, товщини й масштабу (CSS-змінні), позиція — transform з onHover
-  const hovK = tool === 'eraser' ? 'er' : tool === 'lasso' || tool === 'shape' ? 'x' : tool === 'text' ? 'tx' : tool === 'hl' ? 'hl' : DRAW.includes(tool) ? 'pen' : 'none';
+  const hovK = tool === 'eraser' ? 'er' : tool === 'lasso' || tool === 'shape' || tool === 'tape' ? 'x' : tool === 'text' ? 'tx' : tool === 'hl' ? 'hl' : DRAW.includes(tool) ? 'pen' : 'none';
   const hovSt = (() => {
     const edge = onWhite(color) >= 3 ? color : INK_EDGE;
     if (hovK === 'pen') { const dd = Math.max(6, wd * ws0 * scNow); return { '--hw': dd + 'px', '--hh': dd + 'px', '--hf': rgba(color, tool === 'pencil' ? 0.25 : 0.35), '--hb': edge }; }
@@ -1133,42 +1908,184 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
   const bZoom = <button className="edzoom" onClick={() => openPop('zoom')} aria-haspopup="dialog" aria-expanded={pop === 'zoom'} aria-label={tr("Масштаб") + ': ' + (zoom === 1 ? tr(ZN[zmode]) : zPct + '%')} title={tr("Масштаб")}>
     <span>{zLabel}</span><EIcon n="chevD" size={16} /></button>;
   const bShare = <IB n="share" label={tr("Поділитися")} onClick={share} />;
-  const bMore = <IB n="more" label={tr("Ще")} on={pop === 'more'} popup="dialog" expanded={pop === 'more'} onClick={() => openPop('more')} />;
-  const bAi = onAsk && <button className={'ed-ai' + (aiOn ? ' on' : '')} onClick={() => (aiOn && onAiClose ? onAiClose() : askAI())} aria-pressed={!!aiOn} aria-label={tr("Помічник: запитати про цю сторінку")} title={tr("Помічник: запитати про цю сторінку")}>
+  const bMore = <IB n="more" dk="more" label={tr("Ще")} on={pop === 'more'} popup="dialog" expanded={pop === 'more'} onClick={() => openPop('more')} />;
+  // довге натискання на «Помічник» — картка Помічника для всієї сторінки (editor-ai-inline-spec 2.1)
+  const aiHold = useRef(null);
+  const aiHoldEnd = () => { if (aiHold.current) clearTimeout(aiHold.current.t); };
+  const bAi = onAsk && <button type="button" data-k="ai" className={'ed-ai' + (aiOn ? ' on' : '')}
+    onPointerDown={e => { if (!aiCall || (e.pointerType === 'mouse' && e.button !== 0)) return; aiHoldEnd(); const h = { fired: false }; h.t = setTimeout(() => { h.fired = true; commitText(); openInline(true); }, 550); aiHold.current = h; }}
+    onPointerUp={aiHoldEnd} onPointerLeave={aiHoldEnd} onPointerCancel={aiHoldEnd} onContextMenu={e => { if (aiCall) e.preventDefault(); }}
+    onClick={() => { if (aiHold.current && aiHold.current.fired) { aiHold.current = null; return; } if (aiOn && onAiClose) onAiClose(); else askAI(); }} aria-pressed={!!aiOn} aria-label={tr("Помічник: запитати про цю сторінку")} title={tr("Помічник: запитати про цю сторінку")}>
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" /></svg>
     <span className="ed-ai-l">{tr("Помічник")}</span></button>;
+  // ===== Рядок вкладок (editor-v2-spec 2): відкриті документи; на телефоні — кнопка «Вкладки N» у рядку документа =====
+  const tabList = tabs && tabs.list.length ? tabs.list : [{ id: d.id, title: d.title, type: d.type }];
+  const tabIdx = Math.max(0, tabList.findIndex(m => m.id === d.id));
+  const tabTitle = m => (m.id === d.id ? d.title : m.title) || tr("Без назви");
+  const tlRef = useRef(null);
+  // активна вкладка — у видимій частині рядка (лише горизонтальна прокрутка рядка, без scrollIntoView, що рухає й сторінку)
+  useEffect(() => { const c = tlRef.current, el = c && c.querySelector('.etab.on'); if (!el) return; const l = el.offsetLeft, r = l + el.offsetWidth; if (l < c.scrollLeft) c.scrollLeft = l; else if (r > c.scrollLeft + c.clientWidth) c.scrollLeft = r - c.clientWidth; }, [doc.id, tabList.length, phone]);
+  const tabKey = e => {
+    const bs = [...tlRef.current.querySelectorAll('[role="tab"]')], i = bs.indexOf(document.activeElement); if (i < 0) return;
+    let j = null;
+    if (e.key === 'ArrowRight') j = (i + 1) % bs.length; else if (e.key === 'ArrowLeft') j = (i - 1 + bs.length) % bs.length;
+    else if (e.key === 'Home') j = 0; else if (e.key === 'End') j = bs.length - 1;
+    else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); closeTab(tabList[i].id); return; }
+    if (j != null) { e.preventDefault(); bs[j].focus(); }
+  };
+  const closeTab = id => { if (tabs) tabs.onClose(id); else close(); };
+  const tabRow = !phone && <div className="tabs">
+    <div className="etl" role="tablist" aria-label={tr("Відкриті документи")} ref={tlRef} onKeyDown={tabKey}>
+      {tabList.map(m => { const on = m.id === d.id, ti = tabTitle(m); return (
+        // M3: у tablist лише вкладки; хрестик — лише для вказівника (з клавіатури: Delete на вкладці або «Закрити вкладку» в її меню)
+        <div key={m.id} className={'etab' + (on ? ' on' : '')} role="presentation">
+          <button type="button" role="tab" id={'etab-' + m.id} className="tb-b" aria-selected={on} aria-controls={on ? 'ed-panel' : undefined} tabIndex={on ? 0 : -1} title={ti} aria-haspopup={on ? 'menu' : undefined} aria-expanded={on ? pop === 'tabmenu' || pop === 'rename' : undefined}
+            onClick={() => (on ? openPop('tabmenu') : tabs && tabs.onSwitch(m.id))}><EIcon n={docIcon(m.type)} size={18} /><span className="tt">{ti}</span></button>
+          <button type="button" className="tx" tabIndex={-1} aria-hidden="true" title={tr("Закрити вкладку")} onClick={() => closeTab(m.id)}><i><EIcon n="close" size={16} /></i></button>
+        </div>); })}
+    </div>
+    <div className="tabs-end">
+      <IB n="plus" label={tr("Нова вкладка")} popup="dialog" expanded={pop === 'newtab'} onClick={() => openPop('newtab')} />
+      <button className="ib tcnt" aria-label={tr("Усі вкладки") + ': ' + tabList.length} title={tr("Усі вкладки")} aria-haspopup="dialog" aria-expanded={pop === 'alltabs'} onClick={() => openPop('alltabs')}><EIcon n="tabs" /><b aria-hidden="true">{tabList.length}</b></button>
+    </div>
+  </div>;
+  const bTabsN = phone && tabList.length > 1 && <button className="tabc" aria-label={tr("Вкладки") + ': ' + tabList.length} aria-haspopup="dialog" aria-expanded={pop === 'alltabs'} onClick={() => openPop('alltabs')}><i>{tabList.length}</i></button>;
+  // ===== Плаваюча панель (editor-v2-spec 4.2, 4.6, 4.7) =====
+  const swapTo = tool === 'eraser' ? (TOOLCFG[prevDraw.current] && prevDraw.current !== 'text' ? prevDraw.current : 'pen') : 'eraser';
+  const swapLbl = tr("Ручка ↔ Гумка") + ': ' + toolLabel(swapTo);
+  const swapAttrs = { 'aria-pressed': tool === 'eraser', 'aria-label': swapLbl, title: kt(tr("Ручка ↔ Гумка"), 'swapPE'), 'aria-keyshortcuts': ka('swapPE'), onClick: () => { swapPE(); } };
+  const bSwapPill = <button className={'swp x-swp' + (tool === 'eraser' ? ' pe' : '')} {...swapAttrs}><EIcon n="swap" size={18} /><EIcon n={toolIcon(swapTo)} size={18} /></button>;
+  const bSwapSq = cls => <button className={'ib swi' + (cls ? ' ' + cls : '') + (tool === 'eraser' ? ' pe' : '')} {...swapAttrs}><EIcon n={toolIcon(swapTo)} /></button>;
+  const hasSet = k => k !== 'lasso';
+  const toolBtn = (k, cls) => k === 'image'
+    ? <IB key={k} cls={cls} n="image" label={toolLabel(k)} popup="menu" expanded={pop === 'image'} onClick={() => pickTool(k)} />
+    : <IB key={k} cls={(cls || '') + (tool === k && hasSet(k) ? ' set' : '')} n={toolIcon(k)} label={toolLabel(k)} kbd={TOOL_SC[k] ? kt(toolLabel(k), TOOL_SC[k]) : undefined} kbdAria={TOOL_SC[k] ? ka(TOOL_SC[k]) : undefined} on={tool === k} pressed={tool === k} onClick={() => pickTool(k)} />;
+  const SLOT_T = [...RARE, ...IT];
+  const rareOn = SLOT_T.includes(tool);
+  const bSlot = cls => <button className={'ib slot' + (cls ? ' ' + cls : '') + (rareOn ? ' on' : '')} aria-haspopup="menu" aria-expanded={pop === 'rare'} aria-label={tr("Ще інструменти") + (rareOn ? ': ' + toolLabel(tool) : '')} title={tr("Ще інструменти")} onClick={() => openPop('rare')}><EIcon n={rareOn ? toolIcon(tool) : 'toolsMore'} /></button>;
+  // Т4: Зображення + Стрічка → один слот (іконка останнього, уголок, меню з 2)
+  const itOn = tool === 'tape';
+  const bItSlot = <button className={'ib slot x-its' + (itOn ? ' on' : '')} aria-haspopup="menu" aria-expanded={pop === 'its'} aria-label={tr("Зображення і стрічка") + (itOn ? ': ' + toolLabel(tool) : '')} title={tr("Зображення і стрічка")} onClick={() => openPop('its')}><EIcon n={itOn ? 'tape' : lastIT} /></button>;
+  const bCollapse = <button className="ib clps" aria-label={tr("Згорнути панель")} title={tr("Згорнути панель")} onClick={togCollapse}><EIcon n="barCollapse" /></button>;
+  // t-alt — стиль ласо / гумки ширший за стиль ручки: згортається раніше (D01, поріг Т2)
+  const ftbCls = 'ftb e-' + tb.edge + (tbV ? ' v' : ' h') + (phone ? ' phone' : '') + (tbDrag ? ' drag' : '') + (tb.collapsed ? ' tpill' : '') + (tool === 'lasso' || tool === 'eraser' ? ' t-alt' : '') + (tool === 'eraser' ? ' t-er' : '');
+  const ftbProps = { className: ftbCls, ref: ftbRef, role: 'toolbar', 'aria-label': tr("Інструменти"), 'aria-orientation': tbV ? 'vertical' : 'horizontal', onPointerDownCapture: notePopSrc };
+  // D01: середина панелі не вміщається — клас .ovf (згасання біля краю як підказка прокрутки)
+  useLayoutEffect(() => { const el = ftbRef.current, sc = el && el.querySelector('.ftb-sc'); if (!el) return; el.classList.toggle('ovf', !!sc && (tbV ? sc.scrollHeight > sc.clientHeight + 1 : sc.scrollWidth > sc.clientWidth + 1)); });
+  const ftb = tb.collapsed ? <div {...ftbProps}>
+      <button className="ib clps" aria-label={tr("Розгорнути панель")} title={tr("Розгорнути панель")} onClick={togCollapse}><EIcon n="barExpand" /></button>
+      <button className="ib on set" aria-haspopup="menu" aria-expanded={pop === 'tools'} aria-label={tr("Інструмент") + ': ' + toolLabel(tool)} title={tr("Усі інструменти")} onClick={() => openPop('tools')}><EIcon n={toolIcon(tool)} /></button>
+      {styleCur}
+      {!phone && bSwapSq()}
+    </div>
+    : phone ? <div {...ftbProps}>
+      {penOnly && bSwapSq()}
+      {PH_TOOLS.map(k => toolBtn(k))}{bSlot()}
+      <span className="tsep" aria-hidden="true" />{styleCur}
+      {!penOnly && bCollapse}
+    </div>
+    : <div {...ftbProps}>
+      <button className="ib grip" aria-label={tr("Перемістити панель")} title={tr("Перемістити панель") + ' · ' + tr("утримуйте й перетягніть")} aria-haspopup="menu" aria-expanded={pop === 'dock'}
+        onPointerDown={gripDown} onPointerMove={gripMove} onPointerUp={gripUp} onPointerCancel={gripUp} onKeyDown={gripKey} onClick={e => { if (e.detail === 0) openPop('dock'); }}
+        aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight" aria-describedby="grip-hint"><EIcon n="grip" /></button>
+      <span id="grip-hint" hidden>{tr("Стрілки — закріпити біля краю, Enter — меню розташування")}</span>
+      {/* D01: захват і «Згорнути панель» — поза прокручуваною частиною, тож видимі завжди */}
+      <div className="ftb-sc">
+        {bSwapPill}{bSwapSq('x-sws')}
+        <span className="tsep" aria-hidden="true" />
+        {TB_TOOLS.map(k => toolBtn(k, RARE.includes(k) ? 'x-rare' : IT.includes(k) ? 'x-it' : ''))}{bItSlot}{bSlot('x-slot')}
+        <span className="tsep" aria-hidden="true" />
+        <div className="tgrp x-sty" role="group" aria-label={tool === 'lasso' ? tr("Параметри ласо") : tool === 'eraser' ? tr("Параметри гумки") : tr("Колір і товщина")}>{styleFull}</div>
+        <div className="tgrp x-cur" role="group" aria-label={tool === 'lasso' ? tr("Параметри ласо") : tool === 'eraser' ? tr("Параметри гумки") : tr("Колір і товщина")}>{styleCur}</div>
+      </div>
+      <span className="tsep" aria-hidden="true" />{bCollapse}
+    </div>;
+  const toolMenu = list => <div role="menu" aria-label={tr("Інструменти")}>{list.map(k => k === 'image'
+    ? <button key={k} role="menuitem" aria-haspopup="menu" className="emi" onClick={() => selectTool(k)}><EIcon n="image" /><span>{toolLabel(k)}…</span></button>
+    : <button key={k} role="menuitemradio" aria-checked={tool === k} className={'emi' + (tool === k ? ' mcur' : '')} onClick={() => selectTool(k)}><EIcon n={toolIcon(k)} /><span>{toolLabel(k)}</span>{tool === k && <EIcon n="check" size={20} />}</button>)}</div>;
+  const [tq, setTq] = useState('');
+  useEffect(() => { if (pop !== 'newtab') setTq(''); }, [pop]);
+  const POPN = { more: 'Ще', zoom: 'Масштаб', style: 'Налаштування інструмента', dock: 'Розташування панелі', tools: 'Інструменти', rare: 'Ще інструменти', tabmenu: 'Вкладка', rename: 'Перейменувати', newtab: 'Нова вкладка', alltabs: 'Усі вкладки',
+    image: 'Зображення', its: 'Зображення і стрічка', lassof: 'Ласо', alt: 'Опис зображення', pgmenu: 'Сторінка', pgtpl: 'Шаблон сторінки', pgmove: 'Перемістити сторінку', pgnew: 'Нова сторінка' };
+  // ===== Панель сторінок (editor-v2-spec 6): шапка 56, сітка 2 × 108 (телефон — нижній лист, 3 колонки), підвал =====
+  const ppOpen = thVis;
+  // S6: фокус був у панелі — після закриття він іде на «Сторінки» в рядку документа (на телефоні — на «Ще»)
+  const closePP = () => {
+    if (focusLost(ppRef.current) && ppRef.current) focusTo(phone ? barBtn('more') : barBtn('pages'), barBtn('more'), toolFocus);
+    if (tmode === 'col') { setThCol(false); lsSet('helper-thumbs', '0'); } else if (tmode === 'over') setThOver(false); else setStrip(false);
+  };
+  const nPages = d.pages.length;
+  const pagesPanel = ppOpen && <aside className={'pp' + (tmode === 'over' ? ' over' : tmode === 'strip' ? ' sheet' : '')} ref={ppRef} aria-label={tr("Сторінки")} onPointerDownCapture={notePopSrc}>
+    <div className="pp-hd"><h2>{tr("Сторінки")}</h2><span className="pp-c">{nPages}</span><IB n="close" label={tr("Закрити панель сторінок")} onClick={closePP} /></div>
+    <ol className="pp-grid" ref={thRef}>
+      {d.pages.map((p, i) => { const th = thumbOf(p), dv = pgDragV, ins = dv && dv.to !== dv.from && dv.to !== dv.from + 1 ? (dv.to === i ? ' ins-b' : dv.to === i + 1 && i === nPages - 1 ? ' ins-a' : '') : ''; return (
+        <li key={i} className={'pth' + (i === pi ? ' on' : '') + (dv && dv.from === i ? ' drag' : '') + ins}>
+          <button className="pg" aria-current={i === pi ? 'page' : undefined} aria-label={tr("Сторінка") + ' ' + (i + 1) + ' ' + tr("з") + ' ' + nPages} aria-describedby="pp-hint"
+            onClick={() => { if (Date.now() - pgClickOff.current < 500) return; goPage(i); if (tmode === 'strip') setStrip(false); }}
+            onPointerDown={e => pgDown(e, i)} onPointerMove={pgMove} onPointerUp={pgUp} onPointerCancel={pgUp} onContextMenu={e => e.preventDefault()}>
+            <span className="pg-im" style={{ aspectRatio: p.w + ' / ' + p.h, backgroundImage: th ? 'url(' + th + ')' : undefined }} /></button>
+          <div className="pp-row"><span aria-hidden="true">{i + 1}</span><IB n="more" label={tr("Дії зі сторінкою") + ' ' + (i + 1)} popup="menu" expanded={pop === 'pgmenu' && pgT === i} onClick={() => openPgMenu(i)} /></div>
+        </li>); })}
+    </ol>
+    <span id="pp-hint" hidden>{tr("Утримуйте й перетягніть, щоб змінити порядок, або відкрийте «Дії зі сторінкою» → «Перемістити»")}</span>
+    <div className="pp-ft">
+      <button className="btn-f" onClick={addPage}><EIcon n="plus" size={18} /><span>{tr("Сторінка після")} {pi + 1}</span></button>
+      <IB n="paper" label={tr("Шаблон нової сторінки")} popup="dialog" expanded={pop === 'pgnew'} onClick={() => openPop('pgnew')} />
+    </div>
+  </aside>;
+  const pgT0 = Math.min(pgT, nPages - 1), pgTp = d.pages[pgT0];
+  const tplChips = (cur, onPick) => <div className="prow tplrow" role="group" aria-label={tr("Шаблон сторінки")}>{TPLS.map(k => <button key={k} className={'chip' + (cur === k ? ' on' : '')} aria-pressed={cur === k} style={{ margin: 0, minHeight: 44 }} onClick={() => onPick(k)}>{tr(TPLN[k])}</button>)}</div>;
+  // ===== Меню виділення (editor-v2-spec 9): під рамкою, якщо є місце (≥ висоти меню до нижнього краю видимої частини), інакше над нею
+  // (над ручкою повороту). Ніколи не перекриває плаваючу панель інструментів (ftbRef), рядок сторінок і панель Помічника поверх. =====
+  // M6: вміст сторінки для скринрідера (холст сам по собі німий): фон, текстові блоки, рукопис, картинки з описом, стрічки
+  const pageList = (() => {
+    const out = [], nInk = page.strokes.filter(s => s.k !== 'text').length;
+    if (page.img) out.push(pageHasText(page) ? tr("Фон: сторінка PDF із текстом") : tr("Фон: зображення сторінки"));
+    for (const s of page.strokes) if (s.k === 'text' && s.t) out.push(tr("Текст") + ': ' + String(s.t).slice(0, 300));
+    if (nInk) out.push(tr("Рукописні нотатки") + ': ' + nInk + ' ' + plural(nInk, "штрих", "штрихи", "штрихів"));
+    for (const it of its) out.push(it.t === 'img' ? tr("Картинка") + ': ' + (it.alt || tr("без опису")) : openT.has(it.id) ? tr("Стрічка, відкрита") : tr("Стрічка, закрита"));
+    return <ul className="vh" aria-label={tr("Вміст сторінки") + ' ' + (pi + 1)}>{out.length ? out.map((x, i) => <li key={i}>{x}</li>) : <li>{tr("Сторінка порожня")}</li>}</ul>;
+  })();
+  const placeMenu = (r, mw, mh, rot) => {
+    const el = boxRef.current, cw0 = cvRef.current && cvRef.current.parentElement, W = fit.w * zoom, H = fit.h * zoom;
+    const ox = cw0 ? cw0.offsetLeft : 0, oy = cw0 ? cw0.offsetTop : 0;
+    const ovr = el ? Math.max(0, el.getBoundingClientRect().right - aiEdge()) : 0;
+    const vt = el ? el.scrollTop - oy : 0, vh = el ? el.clientHeight : H, vl = el ? el.scrollLeft - ox : 0, vw = el ? Math.max(160, el.clientWidth - ovr) : W;
+    // видима частина столу (не лише сторінки): меню може виходити за край сторінки на поле навколо неї
+    const X0 = vl + 12, X1 = vl + vw - 12, Y0 = Math.max(0, vt) + 4, Y1 = Math.min(H, vt + vh) - 4;
+    const maxW = Math.max(160, X1 - X0);
+    mw = Math.min(mw, maxW);
+    // прямокутники, яких меню не торкається, — у координатах полотна (.cvwrap)
+    const av = chromeRects();
+    const hit = (l, t) => av.some(F => l < F[2] && l + mw > F[0] && t < F[3] && t + mh > F[1]);
+    const cl = l => Math.max(X0, Math.min(l, X1 - mw));
+    const below = r.t + r.h + 8, above = r.t - (rot ? 58 : 0) - 8 - mh;
+    const xs = [cl(r.l + r.w / 2 - mw / 2), ...av.flatMap(F => [cl(F[2]), cl(F[0] - mw)]), cl(X0), cl(X1 - mw)];
+    for (const t of [below, above]) { if (t < Y0 || t + mh > Y1) continue; for (const l of xs) if (!hit(l, t)) return { left: l, top: t, maxW }; }
+    // місця немає ні під, ні над — усередині рамки згори, в обхід панелі
+    const t0 = Math.max(Y0, Math.min(r.t + 8, Y1 - mh));
+    for (const t of [t0, Y0, Y1 - mh]) for (const l of xs) if (!hit(l, t)) return { left: l, top: t, maxW };
+    return { left: xs[0], top: t0, maxW };
+  };
 
   return (
-    <div className={'nv ed' + (tmode === 'col' && thCol ? ' thl' : '')} ref={edRef} role="region" aria-label={tr("Редактор") + ': ' + (d.title || tr("Без назви"))}>
-      {/* Ряд 1 — документ, ряд 2 — інструменти + стиль по центру (≥560 px ширини редактора, ipad-layout-spec 7.2–7.3).
-          На телефоні (<560) — один ряд документа, як було. */}
+    <div className={'nv ed' + (tmode === 'col' && thCol ? ' thl' : '') + ' tb-' + (tb.collapsed ? 'pill' : tb.edge) + (phone ? ' isph' : '') + (selOk && tool === 'lasso' ? ' selon' : '') + (tmode === 'over' && thOver ? ' ppov' : '')} ref={edRef} role="region" aria-label={tr("Редактор") + ': ' + (d.title || tr("Без назви"))}>
+      {/* Верх (editor-v2-spec 1–3): рядок вкладок 48 (лише ≥560) + рядок документа 48. Інструменти — окремою плаваючою панеллю на столі. */}
       <div className="edbar" ref={barRef} onPointerDownCapture={notePopSrc}>
+        {tabRow}
         <div className="edrow2">
-          {wideBar ? <>
-            <div className="edg edl">{bCheck}{bPages}<span className="edsep edw" aria-hidden="true" />{bUndo}{bRedo}{bSwap}</div>
-            {bTitle}
-            <div className="edg edr">{bZoom}{bShare}{bMore}{bAi}</div>
-          </> : <>{bCheck}{bTitle}{bUndo}{bRedo}{bPages}{bShare}{bMore}{bAi}</>}
-        </div>
-        <div className="edrow3">
-          <div className="edtools" role="group" aria-label={tr("Інструменти")}>
-            {TOOLS.map(k => <IB key={k} n={toolIcon(k)} label={toolLabel(k)} kbd={TOOL_SC[k] ? kt(toolLabel(k), TOOL_SC[k]) : undefined} kbdAria={TOOL_SC[k] ? ka(TOOL_SC[k]) : undefined} on={tool === k} pressed={tool === k} onClick={() => pickTool(k)} />)}
-          </div>
-          {tool !== 'hand' && <span className="edsep edw" aria-hidden="true" />}
-          <div className="edctx" role="group" aria-label={tr("Колір і товщина")}>{ctxRow}</div>
-          {curRow && <div className="edcur" role="group" aria-label={tr("Колір і товщина")}>{curRow}</div>}
+          {!phone ? <>
+            <div className="edg edl">{bLib}{bPages}<span className="edsep" aria-hidden="true" />{bUndo}{bRedo}</div>
+            <div className="edg edr">{bZoom}{bShare}{bAi}{bMore}</div>
+          </> : <>{bLib}{bTitle}{bTabsN}{bUndo}{bAi}{bMore}</>}
         </div>
       </div>
       {/* .edmain: на телефоні прозорий (display:contents); ≥560 — рядок «колонка мініатюр + холст» */}
-      <div className="edmain">
-      {tmode !== 'strip' && thVis && <nav className={'thc' + (tmode === 'over' ? ' over' : '')} ref={thRef} aria-label={tr("Сторінки")}>
-        <ol>
-          {d.pages.map((p, i) => <li key={i}><button className={'th' + (i === pi ? ' on' : '')} aria-current={i === pi ? 'page' : undefined} onClick={() => goPage(i)} aria-label={tr("Сторінка") + ' ' + (i + 1)}>
-            <span className="th-im" style={{ aspectRatio: p.w + ' / ' + p.h, backgroundImage: thumbs[i] ? 'url(' + thumbs[i] + ')' : undefined }} /><span className="th-n" aria-hidden="true">{i + 1}</span></button></li>)}
-          <li><button className="th th-add" onClick={addPage} aria-label={tr("Додати сторінку")}><span className="th-im"><EIcon n="plus" size={24} /></span><span className="th-n" aria-hidden="true">{tr("Сторінка")}</span></button></li>
-        </ol>
-      </nav>}
-      <div className={'edbox' + (page.img ? ' img' : '')} ref={boxRef} onPointerDownCapture={tmode === 'over' && thOver ? e => { e.stopPropagation(); e.preventDefault(); setThOver(false); } : undefined}>
+      <div className="edmain" id="ed-panel" {...(tabRow ? { role: 'tabpanel', 'aria-labelledby': 'etab-' + d.id } : {})}>
+      {tmode !== 'strip' && pagesPanel}
+      {/* .desk — стіл: контейнер для порогів згортання панелі (@container desk) і місце, де лежить плаваюча панель */}
+      <div className={'desk' + (padSide ? ' pad-' + padSide : '')} ref={deskRef}>
+      <div className={'edbox' + (page.img ? ' img' : '')} ref={boxRef} onPointerDownCapture={(tmode === 'over' && thOver) || (tmode === 'strip' && strip) ? e => { e.stopPropagation(); e.preventDefault(); if (tmode === 'over') setThOver(false); else setStrip(false); } : undefined}>
         <div className="cvwrap" style={{ width: fit.w * zoom, height: fit.h * zoom }}>
           <canvas ref={cvRef} width={bufW} height={bufH} style={{ width: '100%', height: '100%', touchAction: tool === 'hand' ? 'auto' : 'none' }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={e => { if (e.pointerType !== 'touch') hideHover(); }} />
           {ruler.on && (() => { const sc = (fit.w * zoom) / page.w; return (
@@ -1182,37 +2099,61 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
             <use href="#lasso-pl" fill="none" stroke="#fff" strokeWidth={4 / scNow} strokeLinejoin="round" strokeLinecap="round" />
             <use href="#lasso-pl" fill="rgba(242,169,59,.10)" stroke="#A65F00" strokeWidth={2 / scNow} strokeDasharray={(6 / scNow) + ' ' + (5 / scNow)} strokeLinejoin="round" strokeLinecap="round" />
           </svg>}
-          {selOk && (() => { const r = frameRect(selBox); return (
-            <div ref={frameRef} className={'selfr' + (dragging ? ' drag' : '')} style={{ left: r.l, top: r.t, width: r.w, height: r.h }} onPointerDown={e => sDown(e, 'move')} onPointerMove={sMove} onPointerUp={sUp} onPointerCancel={sUp}>
-              {[0, 1, 2, 3].map(c => <div key={c} className={'selh h' + c} onPointerDown={e => sDown(e, 'scale', c)} onPointerMove={sMove} onPointerUp={sUp} onPointerCancel={sUp}><i /></div>)}
+          {selOk && (() => { const fs0 = frameStyle(), lbl = selArea ? tr("Виділено область") : selOne && selOne.t === 'img' && selOne.alt ? tr("Зображення") + ': ' + selOne.alt : tr("Виділено") + ': ' + selDesc(sel.items, selIts); return (
+            <div ref={frameRef} className={'selfr' + (dragging ? ' drag' : '') + (selArea ? ' area' : '') + (!selArea && rotDown() ? ' rb' : '')} style={{ left: fs0.l, top: fs0.t, width: fs0.w, height: fs0.h, transform: fs0.r ? 'rotate(' + fs0.r + 'rad)' : undefined }} role="group" aria-label={lbl}
+              {...(selArea ? {} : { tabIndex: 0, 'aria-describedby': 'sel-hint', onKeyDown: selKey, onPointerDown: e => sDown(e, 'move'), onPointerMove: sMove, onPointerUp: sUp, onPointerCancel: sUp })}>
+              {!selArea && [0, 1, 2, 3].map(c => <div key={c} className={'selh h' + c} onPointerDown={e => sDown(e, 'scale', c)} onPointerMove={sMove} onPointerUp={sUp} onPointerCancel={sUp}><i /></div>)}
+              {/* поворот (9): стебло 26 + коло 32 над верхньою стороною; чип кута — під час повороту */}
+              {!selArea && <div className="selrot" onPointerDown={e => sDown(e, 'rot')} onPointerMove={sMove} onPointerUp={sUp} onPointerCancel={sUp} aria-hidden="true"><i /></div>}
+              {dragging === 'rot' && <span className="selang" ref={angRef} aria-hidden="true">0°</span>}
             </div>); })()}
-          {selOk && !dragging && (() => {
-            const r = frameRect(selBox), el = boxRef.current, W = fit.w * zoom, H = fit.h * zoom;
-            // видима частина холста в координатах сторінки на екрані (сторінка зміщена в .edbox полем і центруванням)
-            const cw0 = cvRef.current && cvRef.current.parentElement, ox = cw0 ? cw0.offsetLeft : 0, oy = cw0 ? cw0.offsetTop : 0;
-            // частина холста під панеллю Помічника поверх (768–1023) — меню туди не ставимо (D2)
-            const ovr = el ? Math.max(0, el.getBoundingClientRect().right - aiEdge()) : 0;
-            const st = el ? el.scrollTop - oy : 0, ch = el ? el.clientHeight : H, sl = el ? el.scrollLeft - ox : 0, cw = el ? Math.max(160, el.clientWidth - ovr) : W;
-            const mh = msz.h || 52, mw = msz.w || 320, maxW = Math.max(160, Math.min(W, cw) - 8);
-            let top = r.t - mh - 8;
-            if (top < st + 4) top = r.t + r.h + 8 <= Math.min(H, st + ch) - mh ? r.t + r.h + 8 : Math.max(st + 4, r.t + 8);
-            const lo = Math.max(0, sl) + 4, hi = Math.min(W, sl + cw) - mw - 4, left = Math.max(lo, Math.min(r.l + r.w / 2 - mw / 2, hi));
-            const allHl = sel.items.every(isHl), selPalette = allHl ? HL_INK : INK, c0 = (sel.items.find(s => !isHl(s)) || sel.items[0]).c;
+          {selOk && !dragging && !aic && (() => {
+            const r = frameRect(selBox), mh = msz.h || 52, mw = msz.w || 320, mp = placeMenu(r, mw, mh, !selArea);
+            const ss = sel.items, onlyTapes = !ss.length && selIts.length > 0 && selIts.every(it => it.t === 'tape'), canColor = ss.length > 0 || onlyTapes;
+            const allHl = ss.length > 0 && ss.every(isHl), selPalette = allHl ? HL_INK : INK, c0 = ss.length ? (ss.find(s => !isHl(s)) || ss[0]).c : (selIts[0] && selIts[0].c) || '#C9CCD1';
+            const tpOne = selOne && selOne.t === 'tape', imOne = selOne && selOne.t === 'img', aiOk = !!onAsk && !tpOne, hasTx = !!(sel.txl && sel.txl.length);
             return (
-              <div ref={menuRef} className="selmenu" role="toolbar" aria-label={tr("Дії з виділеним")} style={{ left, top, maxWidth: maxW }}>
+              <div ref={menuRef} className="selmenu" role="group" aria-label={selArea ? tr("Дії з виділеною областю") : tr("Дії з виділеним")} aria-describedby={selArea ? undefined : 'sel-hint'} style={{ left: mp.left, top: mp.top, maxWidth: mp.maxW }} onPointerDownCapture={notePopSrc} onKeyDown={selKey}>
                 <div className="selrow">
-                  {onAsk && <><button className="selb pri" onClick={() => askSel()}><EIcon n="spark" size={18} />{tr("Запитати Помічника")}</button>
-                    <button className="selb" onClick={() => askSel(tr("Зроби картки з виділеного"))}><EIcon n="cards" size={18} />{tr("Зробити картки")}</button></>}
-                  <button className="selb" aria-expanded={selPal} onClick={() => setSelPal(!selPal)}><i className="seldot" style={{ background: c0 }} />{tr("Колір")}</button>
-                  <button className="selb" onClick={selCopy} title="Ctrl/⌘ C"><EIcon n="copy" size={18} />{tr("Копіювати")}</button>
+                  {aiOk && <button ref={selAskBtn} className="selb pri" onClick={() => openInline(false)} aria-keyshortcuts="Meta+J"><EIcon n="spark" size={18} />{tr("Запитати Помічника")}</button>}
+                  {aiOk && <button className="selb" onClick={() => askSel(tr("Зроби картки з виділеного"))}><EIcon n="cards" size={18} />{tr("Картки")}</button>}
+                  {tpOne && <button className="selb" onClick={() => togTape(selOne.id)}><EIcon n="eye" size={18} />{openT.has(selOne.id) ? tr("Закрити") : tr("Відкрити")}</button>}
+                  <button className="selb" aria-expanded={selMore === 'snap'} onClick={() => { setSelMore(selMore === 'snap' ? null : 'snap'); setSelPal(false); }}><EIcon n="camera" size={18} />{tr("Знімок")}</button>
+                  {!selArea && <button className="selb" onClick={selRot90} aria-label={tr("Повернути на 90°")} title={tr("Повернути на 90°")}><EIcon n="rot" size={18} />90°</button>}
+                  {selArea ? hasTx && <button className="selb" onClick={() => copyText(pdfTextOf())}><EIcon n="copy" size={18} />{tr("Копіювати текст")}</button>
+                    : <button className="selb" onClick={selCopy} title="Ctrl/⌘ C"><EIcon n="copy" size={18} />{tr("Копіювати")}</button>}
+                  {!selArea && <button className="selb ico" aria-label={tr("Ще дії")} title={tr("Ще дії")} aria-expanded={selMore === 'more'} onClick={() => { setSelMore(selMore === 'more' ? null : 'more'); setSelPal(false); }}><EIcon n="more" size={18} /></button>}
+                </div>
+                {selMore === 'snap' && <div className="selrow selrow2" role="group" aria-label={tr("Знімок")}>
+                  <button className="selb" onClick={snapCopy}><EIcon n="copy" size={18} />{tr("Копіювати як зображення")}</button>
+                  <button className="selb" onClick={snapShare}><EIcon n="share" size={18} />{tr("Поділитися…")}</button>
+                  <button className="selb" onClick={snapInsert}><EIcon n="image" size={18} />{tr("Вставити як зображення")}</button>
+                </div>}
+                {selMore === 'more' && <div className="selrow selrow2" role="group" aria-label={tr("Ще дії")}>
+                  {canColor && <button className="selb" aria-expanded={selPal} onClick={() => setSelPal(!selPal)}><i className="seldot" style={{ background: c0 }} />{tr("Колір")}</button>}
+                  {hasTx && <button className="selb" onClick={() => copyText(pdfTextOf())}><EIcon n="copy" size={18} />{tr("Копіювати текст PDF")}</button>}
+                  <button className="selb" onClick={() => { selCopy(); selDelete(); }} title="Ctrl/⌘ X"><EIcon n="cut" size={18} />{tr("Вирізати")}</button>
                   <button className="selb" onClick={selDup} title="Ctrl/⌘ D"><EIcon n="dup" size={18} />{tr("Дублювати")}</button>
                   {clipOn && <button className="selb" onClick={() => pasteClip()} title="Ctrl/⌘ V"><EIcon n="paste" size={18} />{tr("Вставити")}</button>}
+                  {imOne && <button className="selb" onClick={() => pickImg(fGal, selOne.id)}><EIcon n="image" size={18} />{tr("Замінити")}</button>}
+                  {imOne && <button className="selb" onClick={openAlt}><EIcon n="alt" size={18} />{selOne.alt ? tr("Змінити опис") : tr("Додати опис")}</button>}
+                  {imOne && its.filter(q => q.t === 'img').length > 1 && its[0] !== selOne && <button className="selb" onClick={itBack}><EIcon n="back" size={18} />{tr("На задній план")}</button>}
                   <button className="selb wn" onClick={selDelete} title="Delete"><EIcon n="trash" size={18} />{tr("Видалити")}</button>
-                </div>
-                {selPal && <div className="ipal selpal" role="group" aria-label={tr("Колір виділеного")}>
-                  {selPalette.map(([c, nm]) => <button key={c} className="ipc" aria-pressed={sel.items.every(s => (allHl || !isHl(s) ? s.c === c : true))} aria-label={tr(nm)} title={tr(nm)} onClick={() => selColor(c)}><i style={{ background: c }} /></button>)}
-                  <label className="ipc icustom" title={tr("Свій колір")}><i /><input type="color" value={/^#[0-9a-f]{6}$/i.test(c0) ? c0 : '#000000'} onChange={e => selColor(e.target.value)} aria-label={tr("Свій колір")} /></label>
                 </div>}
+                {/* S4: одноточкова альтернатива перетягуванню й масштабу (WCAG 2.5.7): зсув на 10 px сторінки, розмір ±10 % */}
+                {selMore === 'more' && <div className="selrow selrow2 selpos" role="group" aria-label={tr("Положення і розмір")}>
+                  {[['left', -10, 0, "Посунути ліворуч"], ['up', 0, -10, "Посунути вгору"], ['down', 0, 10, "Посунути вниз"], ['right', 10, 0, "Посунути праворуч"]].map(([ic, dx, dy, n]) =>
+                    <button key={ic} type="button" className="selb ico" aria-label={tr(n)} title={tr(n)} onClick={() => selNudge(dx, dy)}><EIcon n={ic} size={18} /></button>)}
+                  <span className="tsep" aria-hidden="true" />
+                  <button type="button" className="selb ico" aria-label={tr("Зменшити виділене")} title={tr("Зменшити виділене")} onClick={() => selScale(1 / 1.1)}><EIcon n="zout" size={18} /></button>
+                  <button type="button" className="selb ico" aria-label={tr("Збільшити виділене")} title={tr("Збільшити виділене")} onClick={() => selScale(1.1)}><EIcon n="zin" size={18} /></button>
+                </div>}
+                {selPal && selMore === 'more' && (onlyTapes
+                  ? <div className="ipal selpal" role="group" aria-label={tr("Колір стрічки")}>{TAPES.map(([c, , nm]) => <button key={c} className="ipc" aria-pressed={selIts.every(it => it.c === c)} aria-label={tr(nm)} title={tr(nm)} onClick={() => tapeColor(c)}><i style={{ background: c }} /></button>)}</div>
+                  : <div className="ipal selpal" role="group" aria-label={tr("Колір виділеного")}>
+                    {selPalette.map(([c, nm]) => <button key={c} className="ipc" aria-pressed={ss.every(s => (allHl || !isHl(s) ? s.c === c : true))} aria-label={tr(nm)} title={tr(nm)} onClick={() => selColor(c)}><i style={{ background: c }} /></button>)}
+                    <label className="ipc icustom" title={tr("Свій колір")}><i /><input type="color" value={/^#[0-9a-f]{6}$/i.test(c0) ? c0 : '#000000'} onChange={e => selColor(e.target.value)} aria-label={tr("Свій колір")} /></label>
+                  </div>)}
               </div>); })()}
           {pasteAt && <div className="selmenu" style={{ left: Math.max(4, pasteAt.x * scNow - 60), top: Math.max(4, pasteAt.y * scNow - 60) }}>
             <button className="selb pri" autoFocus onClick={() => pasteClip(pasteAt)}><EIcon n="paste" size={18} />{tr("Вставити")}</button>
@@ -1229,23 +2170,50 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
           <div ref={hovRef} className={'hovp k-' + hovK} style={hovSt} aria-hidden="true"><i /></div>
         </div>
       </div>
+      {ftb}
+      {aic && (() => {
+        // картка Помічника: прямокутники в координатах стола — виділення (з ручкою повороту), плаваюча панель, панель Помічника поверх
+        const dk = deskRef.current, dr = dk ? dk.getBoundingClientRect() : null; let anchor = null; const avoid = [];
+        if (dr) {
+          const fr = !aic.whole && frameRef.current ? frameRef.current.getBoundingClientRect() : null;
+          // D04: виділення разом із ручками (23) і ручкою повороту (58 над рамкою або під нею, D06)
+          const rb = !selArea && frameRef.current && frameRef.current.classList.contains('rb'), hp = selArea ? 0 : 23;
+          if (fr) anchor = [fr.left - dr.left - hp, fr.top - dr.top - (selArea ? 0 : rb ? hp : 58), fr.right - dr.left + hp, fr.bottom - dr.top + (selArea ? 0 : rb ? 58 : hp)];
+          const f = ftbRef.current && ftbRef.current.getBoundingClientRect(); if (f && f.width) avoid.push([f.left - dr.left, f.top - dr.top, f.right - dr.left, f.bottom - dr.top]);
+          const pg = edRef.current && edRef.current.querySelector('.pgnav'), q = pg && getComputedStyle(pg).visibility !== 'hidden' ? pg.getBoundingClientRect() : null;
+          if (q && q.width) avoid.push([q.left - dr.left, q.top - dr.top, q.right - dr.left, q.bottom - dr.top]);
+          const ae = aiEdge(); if (ae < dr.right) avoid.push([ae - dr.left, 0, dr.width + 400, dr.height + 400]);
+        }
+        return <InlineAI key={aic.t} ctx={aic} saved={aicMem.current.get(aic.pi + ':' + (aic.whole ? 'p' : 's'))} sheet={phone} anchor={anchor} avoid={avoid} bounds={dr ? { w: dr.width, h: dr.height } : null}
+          call={aiCall} onInsert={insertAiText} onContinue={continueChat} onCards={inlineCards} onClose={closeInline} onSay={say} />;
+      })()}
+      {tbDrag && EDGES.map(e => <div key={e} className={'dz dz-' + e + (tbDrag.hot === e ? ' hot' : '')} aria-hidden="true"><span>{tr(EDGEN[e])}</span></div>)}
+      </div>
       </div>
       <span className="vh" role="status" aria-live="polite">{live}</span>
-      {tmode === 'strip' && strip && <div className="strip">{thumbs.map((th, i) => <button key={i} className={i === pi ? 'on' : ''} onClick={() => goPage(i)} style={{ backgroundImage: 'url(' + th + ')' }} aria-label={tr("Сторінка") + ' ' + (i + 1)}><span>{i + 1}</span></button>)}</div>}
+      <span id="sel-hint" hidden>{tr("Стрілки — перемістити (з Shift — на 10), + і − — змінити розмір")}</span>
+      {pageList}
+      {tmode === 'strip' && pagesPanel}
+      {/* вибір картинки (7): галерея, камера, файли — приховані поля; click() — синхронно з дотику по пункту меню */}
+      <input ref={fGal} type="file" accept="image/*" hidden onChange={onPickImg} />
+      <input ref={fCam} type="file" accept="image/*" capture="environment" hidden onChange={onPickImg} />
+      <input ref={fAny} type="file" accept="image/*,.heic,.heif,.png,.jpg,.jpeg,.webp,.gif" hidden onChange={onPickImg} />
       <div className="pgnav">
         <IB n="left" label={tr("Попередня сторінка")} onClick={() => goPage(pi - 1)} disabled={pi === 0} />
         <span className="pgn">{pi + 1} / {d.pages.length}</span>
         <IB n="right" label={tr("Наступна сторінка")} onClick={() => goPage(pi + 1)} disabled={pi >= d.pages.length - 1} />
         <IB n="plus" label={tr("Додати сторінку")} onClick={addPage} />
         <span className="pgz edw">{(zoom === 1 ? tr(ZN[zmode]) + ' · ' : '') + zPct + '%'}</span>
+        {tapes.length > 0 && <button className="tpa" onClick={() => setAllTapes(tapesShut > 0)} aria-label={(tapesShut > 0 ? tr("Відкрити всі стрічки на сторінці") : tr("Закрити всі стрічки на сторінці")) + ', ' + tapes.length}>
+          <EIcon n="eye" size={18} /><span>{tapesShut > 0 ? tr("Відкрити всі") + ' (' + tapes.length + ')' : tr("Закрити всі")}</span></button>}
       </div>
       {(() => {
         const T = typeof toast === 'string' ? (toast ? { text: toast } : null) : toast;
         return T && <div className={'edtoast' + (T.act ? ' act' : '')}>
           <span>{T.text}</span>{T.act && <button className="edtoast-b" onClick={() => T.act.run()} onPointerEnter={() => holdToast(true)} onPointerLeave={() => holdToast(false)} onFocus={() => holdToast(true)} onBlur={() => holdToast(false)}>{T.act.label}</button>}</div>;
       })()}
-      <div className={'zchip' + (zchip ? ' on' : '')} style={{ top: (barRef.current ? barRef.current.offsetHeight : 52) + 12 }} aria-hidden="true">{zPct}%</div>
-      {pop && <div className="popback" onClick={() => setPop(null)}><div className={'pop' + (pop === 'zoom' ? ' zpop' : '')} role="dialog" aria-label={pop === 'more' ? tr("Ще") : pop === 'zoom' ? tr("Масштаб") : tr("Налаштування інструмента")} style={popPos ? { top: popPos.top, left: popPos.left, width: popPos.width, right: 'auto', margin: 0, maxHeight: 'calc(100% - ' + (popPos.top + 12) + 'px)' } : { top: 96 }} onClick={e => e.stopPropagation()}>
+      <div className={'zchip' + (zchip ? ' on' : '')} style={{ top: (barRef.current ? barRef.current.offsetHeight : 52) + 12 + (!phone && !tb.collapsed && tb.edge === 'top' ? 72 : 0) }} aria-hidden="true">{zPct}%</div>
+      {pop && <div className="popback" onClick={() => setPop(null)}><div className={'pop' + (pop === 'zoom' ? ' zpop' : '') + (pop === 'alltabs' && phone ? ' psheet' : '')} role="dialog" aria-modal="true" aria-label={tr(POPN[pop] || 'Ще')} onKeyDown={popKey} style={pop === 'alltabs' && phone ? undefined : popPos ? (popPos.bottom != null ? { bottom: popPos.bottom, top: 'auto', left: popPos.left, width: popPos.width, right: 'auto', margin: 0, maxHeight: 'calc(100% - ' + (popPos.bottom + 12) + 'px)' } : { top: popPos.top, left: popPos.left, width: popPos.width, right: 'auto', margin: 0, maxHeight: 'calc(100% - ' + (popPos.top + 12) + 'px)' }) : { top: 96 }} onClick={e => e.stopPropagation()}>
         {pop === 'style' && (tool === 'eraser' ? <>
           <div className="pop-t">{tr("Гумка")}</div>
           <div className="seg" role="group" aria-label={tr("Режим гумки")}>{[['stroke', 'Штрих повністю'], ['point', 'Точковий']].map(([k, n]) => <button key={k} className={er.mode === k ? 'on' : ''} aria-pressed={er.mode === k} onClick={() => upd('eraser', { mode: k })}>{tr(n)}</button>)}</div>
@@ -1256,19 +2224,21 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
           <div className="pop-t">{toolLabel(ctool)}</div>
           {ctool === 'shape' && <div className="prow" role="group" aria-label={tr("Фігура")}>{SHAPES.map(k => <IB key={k} n={k} label={tr(SHAPEN[k])} on={shape === k} pressed={shape === k} onClick={() => { setShape(k); setTool('shape'); }} />)}</div>}
           {TOOLCFG[ctool].nibs.length > 1 && <div className="prow" role="group" aria-label={tr("Тип")}>{TOOLCFG[ctool].nibs.map(k => <button key={k} className={'chip sm' + (nib === k ? ' on' : '')} aria-pressed={nib === k} onClick={() => upd(ctool, { nib: k })}>{tr(NIBN[k])}</button>)}</div>}
-          <div className="pop-l" id="pl-fav">{tr("Улюблені кольори")}</div>
+          <div className="pop-l" id="pl-fav">{ctool === 'tape' ? tr("Колір стрічки") : tr("Улюблені кольори")}</div>
           <div className="prow fav-row" role="group" aria-labelledby="pl-fav">{favRow}</div>
-          <div className="ipal" role="group" aria-label={tr("Палітра")}>
+          {!TOOLCFG[ctool].fixed && <div className="ipal" role="group" aria-label={tr("Палітра")}>
             {pal.map(([c, nm]) => <button key={c} className="ipc" aria-pressed={color === c} aria-label={tr(nm)} title={tr(nm)} onClick={() => setColor(c)}><i style={{ background: c }} /></button>)}
             <label className="ipc icustom" title={tr("Свій колір")}><i style={pal.some(x => x[0] === color) ? undefined : { background: color }} /><input type="color" value={/^#[0-9a-f]{6}$/i.test(color) ? color : '#000000'} onChange={e => setColor(e.target.value)} aria-label={tr("Свій колір")} /></label>
-          </div>
+          </div>}
+          {ctool === 'tape' && <p className="pop-n">{tr("Проведіть, щоб закрити рядок. Дотик пальцем до стрічки відкриває й закриває її; Pencil — коли вибрано «Стрічку».")}</p>}
           {ctool !== 'text' && <>
             <div className="prow" role="group" aria-label={tr("Товщина")}>{widthRow}</div>
-            <label className="srow"><span>{tr("Товщина")}</span><input type="range" min="1" max={isHlTool ? 60 : 40} step="0.5" value={wd} onChange={e => setWv(+e.target.value)} /><b>{wd}</b></label>
+            <label className="srow"><span>{tr("Товщина")}</span><input type="range" min="1" max={isHlTool || ctool === 'tape' ? 60 : 40} step="0.5" value={wd} onChange={e => setWv(+e.target.value)} /><b>{wd}</b></label>
           </>}
           {(ctool === 'pencil' || isHlTool) && <label className="srow"><span>{tr("Прозорість")}</span><input type="range" min="10" max="100" value={Math.round(op * 100)} onChange={e => upd(ctool, { op: +e.target.value / 100 })} /><b>{Math.round(op * 100)}%</b></label>}
           {ctool !== 'text' && <div className="wprev" aria-hidden="true"><i style={{ height: Math.max(1, Math.min(wd * (ctool === 'shape' ? 1 : 1), 40)), background: color, opacity: isHlTool || ctool === 'pencil' ? op : 1 }} /></div>}
           {isHlTool && <><button className={'tg' + (tc.straight ? ' on' : '')} aria-pressed={!!tc.straight} onClick={() => upd('hl', { straight: !tc.straight })}><span>{tr("Рівна лінія")}<small className="tgsub">{tr("Без цього: затримайте перо в кінці лінії, і вона вирівняється")}</small></span><b>{tc.straight ? '✓' : ''}</b></button></>}
+          {ctool !== 'text' && ctool !== 'hl' && ctool !== 'tape' && <button className={'tg' + (ruler.on ? ' on' : '')} aria-pressed={ruler.on} onClick={toggleRuler}><span>{tr("Лінійка")}</span><b>{ruler.on ? '✓' : ''}</b></button>}
           {DRAW.includes(ctool) && stylusTg}
         </>)}
         {pop === 'zoom' && <>
@@ -1280,13 +2250,127 @@ function Editor({ doc, onSave, onClose, onAsk, aiOn, onAiClose, startPage, jump 
             <IB n="zin" label={tr("Збільшити")} disabled={zoom >= zMax} onClick={() => setZoom(z => Math.min(zMax, +(z * 1.25).toFixed(3)))} /></div>
         </>}
         {pop === 'more' && <>
-          <div className="prow ph-z"><IB n="zout" label={tr("Масштаб")} onClick={() => setZoom(Math.max(1, +(zoom - 0.5).toFixed(1)))} /><span className="sub">{Math.round(zoom * 100)}%</span><IB n="zin" label={tr("Масштаб")} onClick={() => setZoom(Math.min(5, +(zoom + 0.5).toFixed(1)))} /></div>
-          {d.type === 'notebook' && !page.img && <div className="prow">{[['blank', 'Чиста'], ['lined', 'У лінійку'], ['grid', 'Клітинка'], ['dots', 'Крапки']].map(([k, n]) => <button key={k} className={'chip' + (page.tpl === k ? ' on' : '')} aria-pressed={page.tpl === k} style={{ margin: 0, minHeight: 44 }} onClick={() => setPage({ ...page, tpl: k })}>{tr(n)}</button>)}</div>}
+          {/* Меню «Ще» (editor-v2-spec 3.1). Телефон: сюди ж Поділитися, Повторити, Масштаб і Сторінки */}
+          {phone && <>
+            <button className="emi" onClick={() => { setPop(null); share(); }}><EIcon n="share" /><span>{tr("Поділитися…")}</span></button>
+            <button className={'emi' + (canRedo ? '' : ' dis')} aria-disabled={canRedo ? undefined : 'true'} onClick={() => { if (canRedo) swap(redo, hist); }}><EIcon n="redo" /><span>{tr("Повторити")}</span></button>
+            <button className="emi" aria-pressed={strip} onClick={() => { togThumbs(); setPop(null); }}><EIcon n="pages" /><span>{tr("Сторінки")}</span>{strip && <EIcon n="check" size={20} />}</button>
+            <div className="prow ph-z"><IB n="zout" label={tr("Зменшити")} onClick={() => setZoom(Math.max(1, +(zoom - 0.5).toFixed(1)))} /><span className="sub">{Math.round(zoom * 100)}%</span><IB n="zin" label={tr("Збільшити")} onClick={() => setZoom(Math.min(5, +(zoom + 0.5).toFixed(1)))} /></div>
+          </>}
+          {aiCall && <button className="emi" aria-haspopup="dialog" aria-keyshortcuts="Meta+J" onClick={() => { setPop(null); commitText(); openInline(true); }}><EIcon n="spark" /><span>{tr("Помічник на сторінці")}</span></button>}
+          <button className="emi" onClick={() => { setPop(null); setExp(true); }} aria-haspopup="dialog"><EIcon n="pdf" /><span>{tr("Експорт у PDF")}</span></button>
+          {!page.img && <><div className="pop-l" id="pl-tpl">{tr("Шаблон сторінки")}</div>
+            {tplChips(page.tpl || 'blank', k => setTpl(pi, k, false))}</>}
+          {tapes.length > 0 && <button className="emi" onClick={() => { setAllTapes(tapesShut > 0); setPop(null); }}><EIcon n="eye" /><span>{tapesShut > 0 ? tr("Стрічки: відкрити всі") + ' (' + tapes.length + ')' : tr("Стрічки: закрити всі")}</span></button>}
+          <div className="mhr" aria-hidden="true" />
+          {!phone && <button className="emi" aria-haspopup="menu" onClick={() => setPop('dock')}><EIcon n={EDGEI[tb.edge]} /><span>{tr("Розташування панелі")}</span><EIcon n="right" size={18} /></button>}
+          <button className="emi" onClick={() => { togCollapse(); setPop(null); }}><EIcon n={tb.collapsed ? 'barExpand' : 'barCollapse'} /><span>{tb.collapsed ? tr("Розгорнути панель") : tr("Згорнути панель")}</span></button>
+          <button className={'tg' + (ruler.on ? ' on' : '')} aria-pressed={ruler.on} onClick={toggleRuler}><span>{tr("Лінійка")}</span><b>{ruler.on ? '✓' : ''}</b></button>
+          <button className={'tg' + (tool === 'hand' ? ' on' : '')} aria-pressed={tool === 'hand'} title={kt(tr("Рука"), 'hand')}
+            onClick={() => { spaceTool.current = null; if (tool === 'hand') setTool(lastT); else { commitText(); setTool('hand'); } setPop(null); }}>
+            <span>{tr("Рука")}<small className="tgsub">{tr("Гортати й масштабувати без малювання. Тимчасово — утримуйте пробіл")}</small></span><b>{tool === 'hand' ? '✓' : ''}</b></button>
           {stylusTg}
           <button className={'tg' + (tapOn ? ' on' : '')} aria-pressed={tapOn} onClick={() => { const v = !tapOn; setTapOn(v); lsSet(TAP_KEY, v ? '1' : '0'); }}><span>{tr("Дотик двома пальцями — скасувати, трьома — повторити")}</span><b>{tapOn ? '✓' : ''}</b></button>
           <button className={'tg' + (pressure ? ' on' : '')} aria-pressed={pressure} onClick={() => setPressure(!pressure)}><span>{tr("Чутливість до нажиму")}</span><b>{pressure ? '✓' : ''}</b></button>
-          <button className="tg" onClick={() => { setPop(null); setExp(true); }} aria-haspopup="dialog"><span>{tr("Експорт у PDF")}<small className="tgsub">{tr("Сторінки разом із позначками")}</small></span><EIcon n="share" size={20} /></button>
-          {d.pages.length > 1 && <button className="tg" onClick={() => { delPage(); setPop(null); }}><span>{tr("Видалити сторінку")}</span><EIcon n="trash" size={20} /></button>}
+          {d.pages.length > 1 && <button className="emi wn" onClick={() => { setPop(null); delPage(pi); }}><EIcon n="trash" /><span>{tr("Видалити сторінку")}</span></button>}
+        </>}
+        {pop === 'lassof' && <>
+          <div className="pop-t">{tr("Ласо")}</div>
+          <div className="seg" role="group" aria-label={tr("Форма ласо")}>{[['free', 'Довільне'], ['rect', 'Прямокутне']].map(([k, n]) => <button key={k} className={lmode === k ? 'on' : ''} aria-pressed={lmode === k} onClick={() => pickLmode(k)}>{tr(n)}</button>)}</div>
+          <div className="pop-l">{tr("Що виділяти")}</div>
+          {[['s', 'Штрихи'], ['t', 'Текст'], ['i', 'Зображення'], ['tp', 'Стрічки']].map(([k, n]) => <button key={k} className={'tg' + (lf[k] ? ' on' : '')} aria-pressed={lf[k]} onClick={() => setLfK(k, !lf[k])}>
+            <span>{tr(n)}{k === 'tp' && <small className="tgsub">{tr("Дотик ласо до стрічки виділяє її завжди")}</small>}</span><b>{lf[k] ? '✓' : ''}</b></button>)}
+          <p className="pop-n">{tr("Фон PDF і скана не рухається: обведіть його, щоб запитати Помічника, зробити знімок або скопіювати текст.")}</p>
+          <button className="emi" onClick={() => { setPop(null); selectAll(); }}><EIcon n="selall" /><span>{tr("Виділити все")}</span></button>
+        </>}
+        {pop === 'alt' && <>
+          <div className="pop-t">{tr("Опис зображення")}</div>
+          <p className="pop-n">{tr("Коротко, що на зображенні. Опис прочитає VoiceOver, його побачить і Помічник.")}</p>
+          <textarea className="alt-ta" autoFocus value={altTx} onChange={e => setAltTx(e.target.value)} rows={3} maxLength={300} aria-label={tr("Опис зображення")} onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveAlt(); } }} />
+          <div className="alt-row"><button className="btn2" onClick={() => setPop(null)}>{tr("Скасувати")}</button><button className="btn-a" onClick={saveAlt}>{tr("Зберегти")}</button></div>
+        </>}
+        {pop === 'dock' && <>
+          <div className="pop-t" id="pl-dock">{tr("Розташування панелі")}</div>
+          <div role="menu" aria-labelledby="pl-dock">
+            {EDGES.map(e => <button key={e} role="menuitemradio" aria-checked={!tb.collapsed && tb.edge === e} className={'emi' + (tb.edge === e ? ' mcur' : '')} onClick={() => { setPop(null); dockTo(e); }}>
+              <EIcon n={EDGEI[e]} /><span>{tr(EDGEN[e])}</span>{tb.edge === e && <EIcon n="check" size={20} />}</button>)}
+            <div className="mhr" aria-hidden="true" />
+            <button role="menuitem" className="emi" onClick={() => { setPop(null); togCollapse(); }}><EIcon n={tb.collapsed ? 'barExpand' : 'barCollapse'} /><span>{tb.collapsed ? tr("Розгорнути панель") : tr("Згорнути в таблетку")}</span></button>
+          </div>
+          <p className="pop-n">{tr("Або утримуйте захват і перетягніть панель до краю. Стрілки на клавіатурі теж переставляють панель.")}</p>
+        </>}
+        {pop === 'tools' && toolMenu(TB_TOOLS)}
+        {pop === 'rare' && toolMenu(SLOT_T)}
+        {pop === 'its' && toolMenu(IT)}
+        {pop === 'image' && <div role="menu" aria-label={tr("Зображення")}>
+          <button role="menuitem" className="emi" onClick={() => pickImg(fGal)}><EIcon n="gallery" /><span>{tr("Фото з галереї")}</span></button>
+          <button role="menuitem" className="emi" onClick={() => pickImg(fCam)}><EIcon n="camera" /><span>{tr("Зняти камерою")}</span></button>
+          <button role="menuitem" className="emi" onClick={() => pickImg(fAny)}><EIcon n="folder" /><span>{tr("З файлів")}</span></button>
+          {(canClipRead || CLIP) && <button role="menuitem" className="emi" onClick={() => { setPop(null); if (canClipRead) pasteFromClipboard(); }}><EIcon n="paste" /><span>{tr("Вставити з буфера")}</span></button>}
+          <p className="pop-n">{tr("Також: ⌘V вставляє скопійоване зображення.")}</p>
+        </div>}
+        {pop === 'pgmenu' && pgTp && <div role="menu" aria-label={tr("Сторінка") + ' ' + (pgT0 + 1)}>
+          <div className="pop-t">{tr("Сторінка") + ' ' + (pgT0 + 1)}</div>
+          <button role="menuitem" className="emi" onClick={() => { setPop(null); insPage(pgT0, false); }}><EIcon n="insBefore" /><span>{tr("Вставити перед")}</span></button>
+          <button role="menuitem" className="emi" onClick={() => { setPop(null); insPage(pgT0, true); }}><EIcon n="insAfter" /><span>{tr("Вставити після")}</span></button>
+          <button role="menuitem" className="emi" onClick={() => { setPop(null); dupPage(pgT0); }}><EIcon n="dup" /><span>{tr("Дублювати")}</span></button>
+          {d.pages.some(p => !p.img) && <button role="menuitem" className="emi" aria-haspopup="dialog" onClick={() => { setTplAll(!!pgTp.img); setPop('pgtpl'); }}><EIcon n="paper" /><span>{tr("Шаблон сторінки…")}</span></button>}
+          {nPages > 1 && <button role="menuitem" className="emi" aria-haspopup="dialog" onClick={() => { setMvTo(pgT0 + 1); setPop('pgmove'); }}><EIcon n="move" /><span>{tr("Перемістити…")}</span></button>}
+          {nPages > 1 && <><div className="mhr" aria-hidden="true" />
+            <button role="menuitem" className="emi wn" onClick={() => { setPop(null); delPage(pgT0); }}><EIcon n="trash" /><span>{tr("Видалити сторінку")}</span></button></>}
+        </div>}
+        {pop === 'pgtpl' && pgTp && <>
+          <div className="pop-t">{tr("Шаблон сторінки")}</div>
+          {tplChips(tplAll ? null : (pgTp.tpl || 'blank'), k => { setPop(null); setTpl(pgT0, k, tplAll); })}
+          <div className="pop-l" id="pl-tpla">{tr("Застосувати до")}</div>
+          <div className="seg" role="group" aria-labelledby="pl-tpla">{[[false, 'Ця сторінка'], [true, 'Усі сторінки']].map(([v, n]) => <button key={n} className={tplAll === v ? 'on' : ''} aria-pressed={tplAll === v} disabled={!v && !!pgTp.img} onClick={() => setTplAll(v)}>{tr(n)}</button>)}</div>
+          {pgTp.img && <p className="pop-n">{tr("Сторінки PDF і фото шаблону не мають — він застосується лише до звичайних сторінок.")}</p>}
+        </>}
+        {pop === 'pgmove' && pgTp && <form onSubmit={e => { e.preventDefault(); setPop(null); movePage(pgT0, Math.max(1, Math.min(nPages, Number(mvTo) || 1)) - 1); }}>
+          <div className="pop-t" id="pl-mv">{tr("Перемістити сторінку") + ' ' + (pgT0 + 1)}</div>
+          <div className="prow zrow" role="group" aria-labelledby="pl-mv">
+            <IB n="zout" label={tr("На одну позицію раніше")} soft={mvTo <= 1} onClick={() => setMvTo(v => Math.max(1, (Number(v) || 1) - 1))} />
+            <label className="mvin"><span className="vh">{tr("Нова позиція")}</span><input className="pin" type="number" inputMode="numeric" min="1" max={nPages} value={mvTo} onChange={e => setMvTo(e.target.value)} aria-describedby="pl-mvr" /></label>
+            <IB n="zin" label={tr("На одну позицію пізніше")} soft={mvTo >= nPages} onClick={() => setMvTo(v => Math.min(nPages, (Number(v) || 1) + 1))} />
+          </div>
+          <p className="pop-n" id="pl-mvr">{tr("Позиція від 1 до") + ' ' + nPages}</p>
+          <div className="row" style={{ marginTop: 12 }}><button type="submit" className="btn-a" disabled={Number(mvTo) === pgT0 + 1}>{tr("Перемістити")}</button></div>
+        </form>}
+        {pop === 'pgnew' && <>
+          <div className="pop-t">{tr("Нова сторінка після") + ' ' + (pi + 1)}</div>
+          {tplChips(null, k => { setPop(null); insPage(pi, true, k); })}
+          <p className="pop-n">{tr("Виберіть шаблон — сторінку буде додано одразу.")}</p>
+        </>}
+        {pop === 'tabmenu' && <div role="menu" aria-label={tr("Вкладка")}>
+          <button role="menuitem" className="emi" onClick={() => setPop('rename')}><EIcon n="text" /><span>{tr("Перейменувати")}</span></button>
+          <button role="menuitem" className="emi" onClick={() => { setPop(null); if (tabs && tabs.onShow) tabs.onShow(d); else close(); }}><EIcon n="library" /><span>{tr("Показати в Матеріалах")}</span></button>
+          <button role="menuitem" className="emi" onClick={() => { setPop(null); closeTab(d.id); }}><EIcon n="close" /><span>{tr("Закрити вкладку")}</span></button>
+          {tabList.length > 1 && <button role="menuitem" className="emi" onClick={() => { setPop(null); tabs.onCloseOthers(d.id); }}><EIcon n="close" /><span>{tr("Закрити інші вкладки")}</span></button>}
+          {tabIdx < tabList.length - 1 && <button role="menuitem" className="emi" onClick={() => { setPop(null); tabs.onCloseRight(d.id); }}><EIcon n="close" /><span>{tr("Закрити вкладки праворуч")}</span></button>}
+          {tabIdx > 0 && <button role="menuitem" className="emi" onClick={() => { setPop(null); tabs.onMove(d.id, -1); }}><EIcon n="left" /><span>{tr("Перемістити ліворуч")}</span></button>}
+          {tabIdx < tabList.length - 1 && <button role="menuitem" className="emi" onClick={() => { setPop(null); tabs.onMove(d.id, 1); }}><EIcon n="right" /><span>{tr("Перемістити праворуч")}</span></button>}
+        </div>}
+        {pop === 'rename' && <form onSubmit={e => { e.preventDefault(); setPop(null); }}>
+          <label className="pop-t" htmlFor="tab-rn">{tr("Перейменувати")}</label>
+          <input id="tab-rn" className="pin" value={d.title} onChange={e => setD({ ...d, title: e.target.value })} autoComplete="off" />
+          <div className="row" style={{ marginTop: 12 }}><button type="submit" className="btn-a">{tr("Готово")}</button></div>
+        </form>}
+        {pop === 'newtab' && (() => {
+          const q = tq.trim().toLowerCase(), rec = ((tabs && tabs.recent) || []).filter(m => !q || (m.title || '').toLowerCase().includes(q)).slice(0, 8);
+          return <>
+            <input className="pin" type="search" value={tq} onChange={e => setTq(e.target.value)} placeholder={tr("Пошук у матеріалах")} aria-label={tr("Пошук у матеріалах")} />
+            <div className="pop-l">{q ? tr("Знайдено") : tr("Нещодавні")}</div>
+            {rec.length ? rec.map(m => <button key={m.id} className={'emi' + (m.id === d.id ? ' mcur' : '')} onClick={() => { setPop(null); if (m.id !== d.id && tabs) tabs.onOpen(m.id); }}>
+              <EIcon n={docIcon(m.type)} /><span>{m.title || tr("Без назви")}</span>{tabList.some(x => x.id === m.id) && <small>{tr("відкрито")}</small>}</button>)
+              : <p className="pop-n">{tr("Нічого не знайдено")}</p>}
+            <div className="mhr" aria-hidden="true" />
+            <button className="emi" onClick={() => { setPop(null); close(); }}><EIcon n="library" /><span>{tr("Усі матеріали")}</span></button>
+          </>; })()}
+        {pop === 'alltabs' && <>
+          <div className="pop-t">{tr("Вкладки")} · {tabList.length}</div>
+          {tabList.map(m => { const on = m.id === d.id; return <button key={m.id} className={'trow' + (on ? ' mcur' : '')} aria-current={on ? 'true' : undefined} onClick={() => { setPop(null); if (!on && tabs) tabs.onSwitch(m.id); }}>
+            <EIcon n={docIcon(m.type)} /><span>{tabTitle(m)}</span>{on && <small>{tr("поточна")}</small>}</button>; })}
+          {tabList.length > 1 && <><div className="mhr" aria-hidden="true" /><button className="emi" onClick={() => { setPop(null); tabs.onCloseOthers(d.id); }}><EIcon n="close" /><span>{tr("Закрити інші вкладки")}</span></button></>}
         </>}
       </div></div>}
       {exp && <ExportSheet doc={d} cur={pi + 1} onClose={() => setExp(false)} />}
@@ -1445,7 +2529,7 @@ const PDF_ERR = {
   read: "Не вдалося прочитати PDF. Спробуйте інший файл.",
 };
 
-export default function Materials({ folders, notes, fview, setFview, onOpenNote, onNewNote, onFolderForm, onNoteFav, onNoteMove, onNoteDel, onStudy, folderExtra, onAsk, aiOn, onAiClose, aiBtn, openReq, onOpenReqDone, onOpened, onEdClose }) {
+export default function Materials({ folders, notes, fview, setFview, onOpenNote, onNewNote, onFolderForm, onNoteFav, onNoteMove, onNoteDel, onStudy, folderExtra, onAsk, aiCall, aiOn, onAiClose, aiBtn, openReq, onOpenReqDone, onOpened, onEdClose }) {
   const [docs, setDocs] = useState([]);
   const [edPage, setEdPage] = useState(1);
   const [jump, setJump] = useState(null);
@@ -1526,12 +2610,77 @@ export default function Materials({ folders, notes, fview, setFview, onOpenNote,
   const pathIds = new Set(fo ? breadcrumb(folders, fo.id).map(f => f.id) : []);
 
   const dflt = type => tr(TYPES[type]) + ' ' + new Date().toLocaleDateString(loc());
-  const openDoc = async (x, page) => {
+  // ===== Вкладки документів (editor-v2-spec 2.3–2.4) =====
+  // localStorage['helper-tabs'] = { v:1, ids, active, st:{[id]:{page,zoom,tool}} }; набір вкладок — свій на кожному пристрої.
+  // Документи завантажуються лише для активної вкладки; решта — при першому перемиканні (редактор перемонтовується).
+  const [tabs, setTabs] = useState({ ids: [], active: null });
+  const tabSt = useRef({}), tabUsed = useRef({}), edApi = useRef(null), tabsRef = useRef(tabs), busy = useRef(false);
+  tabsRef.current = tabs;
+  const edCur = useRef(null); edCur.current = ed;
+  const [notice, setNotice] = useState(null);
+  useEffect(() => {
+    try { const s = JSON.parse(localStorage.getItem(TABS_KEY) || 'null'); if (s && s.v === 1 && Array.isArray(s.ids)) { const ids = s.ids.filter((x, i, a) => x != null && a.indexOf(x) === i).slice(0, TAB_MAX); tabSt.current = s.st && typeof s.st === 'object' ? s.st : {}; setTabs({ ids, active: ids.includes(s.active) ? s.active : ids[0] || null }); } } catch (e) {}
+  }, []);
+  const saveTabs = t => { const st = {}; for (const id of t.ids) if (tabSt.current[id]) st[id] = tabSt.current[id]; tabSt.current = st; try { localStorage.setItem(TABS_KEY, JSON.stringify({ v: 1, ids: t.ids, active: t.active, st })); } catch (e) {} };
+  const putTabs = t => { setTabs(t); saveTabs(t); };
+  const onTabSt = (id, v) => { tabSt.current = { ...tabSt.current, [id]: v }; saveTabs(tabsRef.current); };
+  // показати документ у вкладці: уже відкритий — перемкнути; новий — праворуч від активної; понад TAB_MAX — закрити найдавнішу неактивну
+  const showDoc = async (id, page, at) => {
+    if (busy.current) return; busy.current = true;
     try {
-      const d = await getDoc(x.id);
-      if (d) { setEdPage(page || 1); setEd(d); if (onOpened) onOpened({ k: 'doc', id: d.id, title: d.title, type: d.type, page: page || 1 }); }
-      else setMsg(tr("Не вдалося відкрити документ."));
+      const ed = edCur.current;
+      if (ed && ed.id === id) { if (page) setJump({ page, t: Date.now() }); return; }
+      if (ed && edApi.current) await edApi.current.leave();
+      const d = await getDoc(id);
+      if (!d) { setMsg(tr("Не вдалося відкрити документ.")); return; }
+      const t = tabsRef.current; let ids = t.ids, note = null;
+      if (!ids.includes(id)) {
+        ids = [...ids]; const i = at != null ? at : t.active != null && ids.includes(t.active) ? ids.indexOf(t.active) + 1 : ids.length; ids.splice(Math.min(i, ids.length), 0, id);
+        if (ids.length > TAB_MAX) {
+          const old = ids.filter(x => x !== id).sort((a, b) => (tabUsed.current[a] || 0) - (tabUsed.current[b] || 0))[0];
+          ids = ids.filter(x => x !== old); HIST.delete(old);
+          const m = docs.find(x => x.id === old), ti = (m && m.title) || tr("Без назви");
+          note = { text: tr("Закрито") + ' «' + ti + '», ' + tr("щоб звільнити пам’ять"), ms: 6000, act: { label: tr("Відкрити знову"), run: () => showDoc(old) } };
+        }
+      }
+      tabUsed.current[id] = Date.now();
+      putTabs({ ids, active: id });
+      const st = tabSt.current[id];
+      setEdPage(page || (st && st.page) || 1); setEd(d); setNotice(note);
+      if (onOpened) onOpened({ k: 'doc', id: d.id, title: d.title, type: d.type, page: page || 1 });
     } catch (e) { setMsg(tr("Не вдалося відкрити документ.")); }
+    finally { busy.current = false; }
+  };
+  const openDoc = (x, page) => showDoc(x.id, page);
+  // закрити вкладку: без підтвердження (збереження автоматичне), далі — сусідня праворуч, інакше ліворуч; після останньої — Матеріали
+  const closeTab = async id => {
+    const t = tabsRef.current, i = t.ids.indexOf(id); if (i < 0) return;
+    const ids = t.ids.filter(x => x !== id); HIST.delete(id);
+    const back = { text: tr("Вкладку закрито"), ms: 5000, act: { label: tr("Повернути"), run: () => showDoc(id, undefined, i) } };
+    const ed = edCur.current;
+    if (!ed || id !== ed.id) { putTabs({ ...t, ids }); setNotice({ ...back, t: Date.now() }); return; }
+    if (edApi.current) await edApi.current.leave();
+    if (!ids.length) { putTabs({ ids: [], active: null }); setEd(null); setJump(null); if (onEdClose) onEdClose(); return; }
+    const next = ids[Math.min(i, ids.length - 1)];
+    putTabs({ ids, active: t.active });
+    edApi.current = null; await showDocAfterClose(next, back);
+  };
+  const showDocAfterClose = async (id, note) => {
+    try { const d = await getDoc(id); if (!d) return; tabUsed.current[id] = Date.now(); putTabs({ ...tabsRef.current, active: id }); const st = tabSt.current[id]; setEdPage((st && st.page) || 1); setEd(d); setNotice({ ...note, t: Date.now() }); } catch (e) {}
+  };
+  const closeTabs = async keep => {
+    const t = tabsRef.current; for (const x of t.ids) if (!keep.includes(x)) HIST.delete(x);
+    putTabs({ ...t, ids: t.ids.filter(x => keep.includes(x)) });
+  };
+  const moveTab = (id, dir) => { const t = tabsRef.current, ids = [...t.ids], i = ids.indexOf(id), j = i + dir; if (i < 0 || j < 0 || j >= ids.length) return; ids[i] = ids[j]; ids[j] = id; putTabs({ ...t, ids }); };
+  const docById = id => docs.find(x => x.id === id);
+  const tabList = (ed ? (tabs.ids.includes(ed.id) ? tabs.ids : [...tabs.ids, ed.id]) : tabs.ids).map(id => { const m = ed && ed.id === id ? ed : docById(id); return m ? { id, title: m.title, type: m.type } : null; }).filter(Boolean);
+  const tabsApi = {
+    list: tabList,
+    recent: [...docs].sort((a, b) => (b.upd || 0) - (a.upd || 0)).slice(0, 30).map(m => ({ id: m.id, title: m.title || tr(TYPES[m.type] || 'Зошит'), type: m.type })),
+    onSwitch: id => showDoc(id), onOpen: id => showDoc(id), onClose: closeTab,
+    onCloseOthers: id => closeTabs([id]), onCloseRight: id => { const ids = tabsRef.current.ids; closeTabs(ids.slice(0, ids.indexOf(id) + 1)); }, onMove: moveTab,
+    onShow: async m => { if (edApi.current) await edApi.current.leave(); setEd(null); setJump(null); if (setFview) setFview(m.folder && fids.has(m.folder) ? m.folder : 'all'); if (onEdClose) onEdClose(); },
   };
   // Помічник: відкрити матеріал на сторінці N (посилання [с. N]); якщо цей документ уже відкритий — лише перейти на сторінку
   useEffect(() => {
@@ -1541,7 +2690,7 @@ export default function Materials({ folders, notes, fview, setFview, onOpenNote,
     if (onOpenReqDone) onOpenReqDone();
   }, [openReq]);
   const start = async dd => {
-    try { await saveDoc(dd, 'all'); setEdPage(1); setEd(dd); }
+    try { await saveDoc(dd, 'all'); await showDoc(dd.id, 1); }
     catch (e) { setMsg(tr("Не вдалося зберегти документ: можливо, закінчилося місце.")); }
     setMenu(false); setNb(null);
   };
@@ -1795,7 +2944,9 @@ export default function Materials({ folders, notes, fview, setFview, onOpenNote,
 
       {imp && <ImportSheet imp={imp} setImp={setImp} onRun={(f, t) => { const x = imp; runPdf(x.pdf, f, t, x.total, x.base); }} onClose={closeImp} onRetry={() => { setImp(null); pdfRef.current && pdfRef.current.click(); }} />}
       {expId != null && <ExportSheet load={() => getDoc(expId)} onClose={() => setExpId(null)} />}
-      {ed && <Editor key={ed.id} doc={ed} startPage={edPage} jump={jump} onAsk={onAsk} aiOn={aiOn} onAiClose={onAiClose} onSave={(d, dirty) => saveDoc(d, dirty)} onClose={() => { setEd(null); setJump(null); if (onEdClose) onEdClose(); }} />}
+      {ed && <Editor key={ed.id} doc={ed} startPage={edPage} jump={jump} onAsk={onAsk} aiCall={aiCall} aiOn={aiOn} onAiClose={onAiClose} onSave={(d, dirty) => saveDoc(d, dirty)}
+        tabs={tabsApi} tabSt={tabSt.current[ed.id]} onTabSt={onTabSt} notice={notice} apiRef={edApi}
+        onClose={() => { setEd(null); setJump(null); setNotice(null); if (onEdClose) onEdClose(); }} />}
       </Layer>
     </div>
   );

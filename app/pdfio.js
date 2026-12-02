@@ -5,7 +5,7 @@
 // pdf.js: legacy-збірка (полiфіли для старіших Safari/iPadOS, де немає Promise.withResolvers тощо).
 // Worker — окремий файл public/pdf.worker.min.mjs, копія node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs
 // тієї самої версії (копіюється скриптом postinstall; версії бібліотеки й worker мають збігатися).
-import { renderPage } from './draw';
+import { renderPage, preloadItems } from './draw';
 
 export const PDF_MAX_PAGES = 50;
 export const PDF_MAX_BYTES = 50 * 1024 * 1024;
@@ -50,6 +50,35 @@ function textOf(tc) {
   for (const it of tc.items || []) { if (typeof it.str !== 'string') continue; s += it.str; if (it.hasEOL) s += '\n'; }
   return s.replace(/[ \t ]+/g, ' ').split('\n').map(l => l.trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 20000);
 }
+// Текстовий шар із позиціями для ласо (editor-ai-inline-spec 1): рядки [{ s, x, y, w, h }] у координатах сторінки
+// (= пікселі рендера: page.w × page.h — розмір полотна рендера). y — верх рядка. Фрагменти одного рядка (та сама базова
+// лінія, без hasEOL) зливаються; між далекими фрагментами — пробіл. Поворот тексту не враховується (рамка за базовою лінією).
+const TX_MAX = 1500;
+export function textLinesOf(tc, vp) {
+  const T = vp.transform, out = []; let cur = null;
+  const r1 = v => Math.round(v * 10) / 10;
+  const push = () => { if (cur && cur.s.trim()) out.push({ s: cur.s.replace(/\s+/g, ' ').trim(), x: r1(cur.x), y: r1(cur.y), w: r1(Math.max(1, cur.x1 - cur.x)), h: r1(cur.h) }); cur = null; };
+  for (const it of tc.items || []) {
+    if (typeof it.str !== 'string' || !it.transform) continue;
+    const m = it.transform;
+    // T × m (матриці pdf.js [a, b, c, d, e, f])
+    const c = T[0] * m[2] + T[2] * m[3], d = T[1] * m[2] + T[3] * m[3];
+    const e = T[0] * m[4] + T[2] * m[5] + T[4], f = T[1] * m[4] + T[3] * m[5] + T[5];
+    const h = Math.max(2, Math.hypot(c, d)), w = (it.width || 0) * vp.scale;
+    if (!it.str.trim()) { if (cur) { cur.sp = true; if (it.hasEOL) push(); } continue; }
+    const top = f - h * 0.85;
+    if (cur && Math.abs(f - cur.base) < h * 0.5 && e >= cur.x - h && e - cur.x1 < h * 6) {
+      if (cur.sp || e - cur.x1 > h * 0.18) cur.s += ' ';
+      cur.s += it.str; cur.x1 = Math.max(cur.x1, e + w); cur.y = Math.min(cur.y, top); cur.h = Math.max(cur.h, f + h * 0.25 - cur.y); cur.sp = false;
+    } else {
+      push(); cur = { s: it.str, x: e, x1: e + w, y: top, h: h * 1.1, base: f, sp: false };
+    }
+    if (it.hasEOL) push();
+    if (out.length >= TX_MAX) break;
+  }
+  push();
+  return out.slice(0, TX_MAX);
+}
 // Чи має сторінка справжній текст (не скан усередині PDF)
 export const pageHasText = p => !!p && typeof p.text === 'string' && p.text.replace(/\s/g, '').length >= 20;
 
@@ -73,9 +102,10 @@ export async function renderPdfPages(pdf, from, to, { onPage, signal } = {}) {
     catch (e) { if (signal && signal.aborted) throw abortErr(); throw e; }
     finally { if (signal) signal.removeEventListener('abort', stop); }
     const img = await blobToUrl(await canvasBlob(c, 'image/jpeg', JPEG_Q));
-    let text = '';
-    try { text = textOf(await pg.getTextContent()); } catch (e) {}
-    out.push({ w: c.width, h: c.height, tpl: 'blank', img, text, strokes: [], pw: Math.round(v1.width * 100) / 100, ph: Math.round(v1.height * 100) / 100, src: n });
+    let text = '', tx = null;
+    try { const tc = await pg.getTextContent(); text = textOf(tc); tx = textLinesOf(tc, vp); } catch (e) {}
+    // tx — рядки з позиціями для ласо; старі PDF без tx працюють (Помічник отримує лише знімок)
+    out.push({ w: c.width, h: c.height, tpl: 'blank', img, text, ...(tx && tx.length ? { tx } : null), strokes: [], pw: Math.round(v1.width * 100) / 100, ph: Math.round(v1.height * 100) / 100, src: n });
     pg.cleanup(); c.width = c.height = 0; // звільнити пам'ять полотна (важливо на iPad)
     if (onPage) onPage(n - from + 1, total);
     await tick();
@@ -108,6 +138,7 @@ export async function exportPdf(doc, nums, { onPage, signal } = {}) {
     if (signal && signal.aborted) throw abortErr();
     const p = doc.pages[nums[k] - 1]; if (!p) continue;
     const im = p.img ? await loadImg(p.img).catch(() => null) : null;
+    await preloadItems(p); // картинки на сторінці; стрічки в PDF — закриті (рішення власника, editor-v2-spec 8)
     // фон-зображення — у його власній роздільності; зошит/дошка — до 2× (довша сторона ≤ 2400 px), щоб лінії й текст були чіткі
     const sc = p.img ? 1 : Math.min(2, 2400 / Math.max(p.w, p.h));
     const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(p.w * sc)); c.height = Math.max(1, Math.round(p.h * sc));

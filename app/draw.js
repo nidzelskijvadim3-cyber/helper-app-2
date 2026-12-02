@@ -59,8 +59,11 @@ export function drawSeg(g, s, ws, i, live) {
     // v2: натиск керує насиченістю (а не лише шириною)
     const sat = s.v >= 2 && s.pr ? 0.45 + 0.75 * (s.pr[i] == null ? 0.5 : s.pr[i]) : 1;
     g.fillStyle = s.c; const a0 = g.globalAlpha;
+    // зерно йде по тій самій згладженій кривій, що й ручка: від mid(i-2,i-1) через точку i-1 до mid(i-1,i)
+    const ax = i === 1 ? x0 : (p[2 * i - 4] + x0) / 2, ay = i === 1 ? y0 : (p[2 * i - 3] + y0) / 2, bx = (x0 + x1) / 2, by = (y0 + y1) / 2;
     for (let k = 0; k <= steps; k++) {
-      const t = k / steps, w = w0 + (w1 - w0) * t, cx = x0 + (x1 - x0) * t, cy = y0 + (y1 - y0) * t, dots = clamp(Math.round(w / ws * 1.1), 3, 14);
+      const t = k / steps, u = 1 - t, w = w0 + (w1 - w0) * t, dots = clamp(Math.round(w / ws * 1.1), 3, 14);
+      const cx = i === 1 ? ax + (bx - ax) * t : u * u * ax + 2 * u * t * x0 + t * t * bx, cy = i === 1 ? ay + (by - ay) * t : u * u * ay + 2 * u * t * y0 + t * t * by;
       for (let j = 0; j < dots; j++) { const a = r() * 6.2832, rr = Math.sqrt(r()) * w / 2; g.globalAlpha = Math.min(1, a0 * (0.28 + r() * 0.55) * sat); g.fillRect(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, 1.3 * ws, 1.3 * ws); }
     }
     g.globalAlpha = a0; return;
@@ -70,7 +73,29 @@ export function drawSeg(g, s, ws, i, live) {
     g.fillStyle = s.c; g.beginPath(); g.moveTo(x0 - nx, y0 - ny); g.lineTo(x0 + nx, y0 + ny); g.lineTo(x1 + nx, y1 + ny); g.lineTo(x1 - nx, y1 - ny); g.closePath(); g.fill(); return;
   }
   if (nib === 'chisel') { chiselSeg(g, s, ws, x0, y0, x1, y1); return; }
-  g.strokeStyle = s.c; g.lineCap = 'round'; g.lineWidth = (w0 + w1) / 2; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+  // Згладжування: замість ламаної — квадратичні криві через середини відрізків (точка i-1 — контрольна).
+  // Сегмент i малює шматок від mid(i-2,i-1) до mid(i-1,i); хвіст до останньої точки — strokeTail().
+  g.strokeStyle = s.c; g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = (w0 + w1) / 2; g.beginPath();
+  const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  if (i === 1) { g.moveTo(x0, y0); g.lineTo(mx, my); }
+  else { const xp = p[2 * i - 4], yp = p[2 * i - 3]; g.moveTo((xp + x0) / 2, (yp + y0) / 2); g.quadraticCurveTo(x0, y0, mx, my); }
+  g.stroke();
+}
+// Останній шматок згладженого штриха: від середини останнього відрізка до кінцевої точки
+export function strokeTail(g, s, ws) {
+  const p = s.p, n = p.length / 2, nib = s.n || 'ball';
+  if (n < 2 || nib === 'calli' || nib === 'chisel') return;
+  const x0 = p[p.length - 4], y0 = p[p.length - 3], x1 = p[p.length - 2], y1 = p[p.length - 1];
+  if (nib === 'pencil') {
+    // хвіст олівця — тим самим зерном по прямій від середини останнього відрізка
+    const i = n - 1, r = rng(((s.seed || 7) * 131 + i * 1259) | 0), w = widthAt(s, i, n, ws), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+    const steps = Math.max(1, Math.ceil(Math.hypot(x1 - mx, y1 - my) / (0.9 * ws))), sat = s.v >= 2 && s.pr ? 0.45 + 0.75 * (s.pr[i] == null ? 0.5 : s.pr[i]) : 1;
+    const a0 = g.globalAlpha, dots = clamp(Math.round(w / ws * 1.1), 3, 14); g.fillStyle = s.c;
+    for (let k = 0; k <= steps; k++) { const t = k / steps, cx = mx + (x1 - mx) * t, cy = my + (y1 - my) * t; for (let j = 0; j < dots; j++) { const a = r() * 6.2832, rr = Math.sqrt(r()) * w / 2; g.globalAlpha = Math.min(1, a0 * (0.28 + r() * 0.55) * sat); g.fillRect(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, 1.3 * ws, 1.3 * ws); } }
+    g.globalAlpha = a0; return;
+  }
+  g.strokeStyle = s.c; g.lineCap = 'round'; g.lineWidth = widthAt(s, n - 1, n, ws);
+  g.beginPath(); g.moveTo((x0 + x1) / 2, (y0 + y1) / 2); g.lineTo(x1, y1); g.stroke();
 }
 
 function arrowHead(g, x0, y0, x1, y1, len) {
@@ -87,6 +112,8 @@ export function drawStroke(g, s, ws) {
   const p = s.p;
   if (s.k === 'text') {
     g.font = (s.s * ws) + 'px ' + TEXT_FONT;
+    // r — поворот (радіани) навколо точки x,y (базова лінія першого рядка); старі записи без r — як раніше
+    if (s.r) { g.translate(s.x, s.y); g.rotate(s.r); g.translate(-s.x, -s.y); }
     textLines(g, s, ws).forEach((ln, i) => g.fillText(ln, s.x, s.y + i * s.s * ws * 1.25));
   } else if (s.k) {
     g.beginPath();
@@ -95,6 +122,8 @@ export function drawStroke(g, s, ws) {
     else if (s.k === 'rect') g.rect(Math.min(p[0], p[2]), Math.min(p[1], p[3]), Math.abs(p[2] - p[0]), Math.abs(p[3] - p[1]));
     else if (s.k === 'oval') g.ellipse((p[0] + p[2]) / 2, (p[1] + p[3]) / 2, Math.abs(p[2] - p[0]) / 2 || 0.1, Math.abs(p[3] - p[1]) / 2 || 0.1, 0, 0, Math.PI * 2);
     else if (s.k === 'triangle') { g.moveTo((p[0] + p[2]) / 2, p[1]); g.lineTo(p[2], p[3]); g.lineTo(p[0], p[3]); g.closePath(); }
+    // poly — фігура після повороту ласо (прямокутник / овал / трикутник стають замкненою ламаною)
+    else if (s.k === 'poly') { g.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.closePath(); }
     g.stroke();
   } else if (isHl(s)) {
     if (s.a && s.a < 1) g.globalCompositeOperation = 'multiply';
@@ -116,8 +145,9 @@ export function drawStroke(g, s, ws) {
       const og = off.getContext('2d'); og.globalAlpha = 1;
       if (g.getTransform) og.setTransform(g.getTransform());
       for (let i = 1; i < n; i++) drawSeg(og, s, ws, i);
+      strokeTail(og, s, ws);
       g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(off, 0, 0); g.restore();
-    } else for (let i = 1; i < n; i++) drawSeg(g, s, ws, i);
+    } else { for (let i = 1; i < n; i++) drawSeg(g, s, ws, i); strokeTail(g, s, ws); }
   }
   g.restore();
 }
@@ -155,11 +185,14 @@ export function ptsOf(s, ws) {
   if (s.k === 'line' || s.k === 'arrow') return line(s.p[0], s.p[1], s.p[2], s.p[3], []);
   if (s.k === 'rect') { const a = s.p[0], b = s.p[1], c = s.p[2], d = s.p[3], o = []; for (let i = 0; i <= 8; i++) { const t = i / 8; o.push(a + (c - a) * t, b, a + (c - a) * t, d, a, b + (d - b) * t, c, b + (d - b) * t); } return o; }
   if (s.k === 'oval') { const o = []; for (let i = 0; i < 24; i++) { const t = i / 24 * Math.PI * 2; o.push((s.p[0] + s.p[2]) / 2 + Math.cos(t) * (s.p[2] - s.p[0]) / 2, (s.p[1] + s.p[3]) / 2 + Math.sin(t) * (s.p[3] - s.p[1]) / 2); } return o; }
+  if (s.k === 'poly') { const o = [], n = s.p.length / 2; for (let i = 0; i < n; i++) { const j = (i + 1) % n; line(s.p[2 * i], s.p[2 * i + 1], s.p[2 * j], s.p[2 * j + 1], o); } return o; }
   if (s.k === 'triangle') { const mx = (s.p[0] + s.p[2]) / 2, o = []; line(mx, s.p[1], s.p[2], s.p[3], o); line(s.p[2], s.p[3], s.p[0], s.p[3], o); line(s.p[0], s.p[3], mx, s.p[1], o); return o; }
   return s.p;
 }
 
 // ===== Ласо =====
+export const rotPt = (x, y, a, cx, cy) => { const c = Math.cos(a), sn = Math.sin(a), dx = x - cx, dy = y - cy; return [cx + dx * c - dy * sn, cy + dx * sn + dy * c]; };
+const aabb = q => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const [x, y] of q) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } return [x0, y0, x1, y1]; };
 // Рамка об'єкта в координатах сторінки: [x0, y0, x1, y1] з урахуванням товщини лінії
 export function strokeBox(s, ws) {
   if (s.k === 'text') {
@@ -167,7 +200,9 @@ export function strokeBox(s, ws) {
     let w = 0, lines;
     if (mg) { mg.font = fs + 'px ' + TEXT_FONT; lines = textLines(mg, s, ws); for (const ln of lines) w = Math.max(w, mg.measureText(ln).width); }
     else { lines = String(s.t || '').split('\n'); w = Math.max(...lines.map(l => l.length)) * fs * 0.55; }
-    return [s.x, s.y - fs * 0.85, s.x + w, s.y + (lines.length - 1) * fs * 1.25 + fs * 0.25];
+    const b = [s.x, s.y - fs * 0.85, s.x + w, s.y + (lines.length - 1) * fs * 1.25 + fs * 0.25];
+    if (!s.r) return b;
+    return aabb([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]].map(q => rotPt(q[0], q[1], s.r, s.x, s.y)));
   }
   const q = s.k ? ptsOf(s, ws) : s.p;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -191,6 +226,43 @@ export function xformStroke(s, f) {
   if (s.p) { const p = new Array(s.p.length); for (let i = 0; i < p.length; i += 2) { p[i] = X(s.p[i]); p[i + 1] = Y(s.p[i + 1]); } o.p = p; }
   if (k !== 1 && s.w) o.w = Math.max(0.5, r1(s.w * k));
   return o;
+}
+// Поворот штриха на a (радіани) навколо (cx, cy). Прямокутник / овал / трикутник стають k:'poly' (замкнена ламана)
+export function rotStroke(s, a, cx, cy) {
+  const o = { ...s }, R = (x, y) => rotPt(x, y, a, cx, cy);
+  if (s.k === 'text') { const [x, y] = R(s.x, s.y); o.x = r1(x); o.y = r1(y); const r = ((s.r || 0) + a) % (2 * Math.PI); if (Math.abs(r) < 1e-3) delete o.r; else o.r = Math.round(r * 1e4) / 1e4; return o; }
+  let p = s.p;
+  if (s.k === 'rect' || s.k === 'triangle' || s.k === 'oval') {
+    const x0 = Math.min(p[0], p[2]), x1 = Math.max(p[0], p[2]), y0 = Math.min(p[1], p[3]), y1 = Math.max(p[1], p[3]);
+    if (s.k === 'rect') p = [x0, y0, x1, y0, x1, y1, x0, y1];
+    else if (s.k === 'triangle') p = [(p[0] + p[2]) / 2, p[1], p[2], p[3], p[0], p[3]];
+    else { p = []; for (let i = 0; i < 48; i++) { const t = i / 48 * Math.PI * 2; p.push((x0 + x1) / 2 + Math.cos(t) * (x1 - x0) / 2, (y0 + y1) / 2 + Math.sin(t) * (y1 - y0) / 2); } }
+    o.k = 'poly';
+  }
+  if (p) { const q = new Array(p.length); for (let i = 0; i < p.length; i += 2) { const [x, y] = R(p[i], p[i + 1]); q[i] = r1(x); q[i + 1] = r1(y); } o.p = q; }
+  return o;
+}
+// Об'єкт сторінки: перенесення / масштаб (як xformStroke, від центру об'єкта) і поворот навколо (cx, cy)
+export function xformItem(it, f) {
+  const k = f.k == null ? 1 : f.k, cx = it.x + it.w / 2, cy = it.y + it.h / 2, ncx = f.ox + (cx - f.ox) * k + f.dx, ncy = f.oy + (cy - f.oy) * k + f.dy, w = it.w * k, h = it.h * k;
+  return { ...it, x: r1(ncx - w / 2), y: r1(ncy - h / 2), w: r1(w), h: r1(h) };
+}
+export function rotItem(it, a, cx, cy) {
+  const [ncx, ncy] = rotPt(it.x + it.w / 2, it.y + it.h / 2, a, cx, cy), r = ((it.r || 0) + a) % (2 * Math.PI), o = { ...it, x: r1(ncx - it.w / 2), y: r1(ncy - it.h / 2) };
+  if (Math.abs(r) < 1e-3) delete o.r; else o.r = Math.round(r * 1e4) / 1e4;
+  return o;
+}
+// Об'єкт у петлі: ≥ 50 % точок сітки 5×5 його (повернутого) прямокутника всередині контуру
+export function itemInPoly(it, poly) {
+  let a = 0; const c = Math.cos(it.r || 0), sn = Math.sin(it.r || 0), cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+  for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) { const lx = (i / 4 - 0.5) * it.w, ly = (j / 4 - 0.5) * it.h; if (inPoly(poly, cx + lx * c - ly * sn, cy + lx * sn + ly * c)) a++; }
+  return a >= 13;
+}
+// Текст PDF у петлі: рядки tx [{ s, x, y, w, h }], центр яких усередині контуру, у порядку читання (згори вниз, зліва направо)
+export function txPick(tx, poly) {
+  if (!Array.isArray(tx) || !poly || poly.length < 6) return [];
+  const got = tx.filter(l => l && l.s && inPoly(poly, l.x + l.w / 2, l.y + l.h / 2));
+  return got.sort((a, b) => (Math.abs(a.y - b.y) < Math.min(a.h, b.h) * 0.5 ? a.x - b.x : a.y - b.y));
 }
 export function inPoly(poly, x, y) {
   let c = false;
@@ -267,9 +339,76 @@ export function rulerSnap(r, x, y, thr) {
   return dist <= thr && q.t >= -thr && q.t <= r.len + thr ? { ...q, dist } : null;
 }
 
-// extra — штрих, що малюється зараз (для виділювача під чорнилом він стає в шар «під»)
-export function renderPage(g, p, im, extra) {
-  const ws = p.w / 1200;
+// ===== Об'єкти сторінки (editor-v2, етап 2): page.items =====
+// page.items — необов'язковий масив (старі сторінки без нього = порожньо, без міграції). Кожен об'єкт — прямокутник у координатах сторінки:
+//   { id, t, x, y, w, h, r? }  x/y — лівий верхній кут неповернутого прямокутника, r — поворот (радіани) навколо центру.
+//   t: 'img'  — картинка: src (dataURL JPEG/PNG), nw/nh (пікселі src), alt? (опис)
+//   t: 'tape' — стрічка: c (заливка), e (край); стан «відкрита» не зберігається (живе в редакторі)
+// Шари: фон → шаблон → картинки → виділювач «під» → чорнило й текст → стрічки (закривають усе під собою).
+export const TAPES = [['#C9CCD1', '#6B7078', 'Сіра'], ['#F2D27A', '#8A6A0E', 'Жовта'], ['#A9C7EC', '#3F6FA8', 'Блакитна']];
+export const tapeEdge = c => { const x = TAPES.find(t => t[0].toLowerCase() === String(c).toLowerCase()); return x ? x[1] : '#6B7078'; };
+export const itemsOf = p => (p && Array.isArray(p.items) ? p.items : []);
+export const newItemId = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
+// Кеш декодованих картинок за src (один Image на картинку, скільки б разів її не малювали); не більше 48 записів
+const IMC = new Map();
+export function itemImg(src, onLoad) {
+  let e = IMC.get(src);
+  if (!e) {
+    if (IMC.size >= 48) IMC.delete(IMC.keys().next().value);
+    e = { im: null, err: false, cbs: [] }; IMC.set(src, e);
+    const i = new Image();
+    i.onload = () => { e.im = i; const c = e.cbs; e.cbs = []; c.forEach(f => f()); };
+    i.onerror = () => { e.err = true; const c = e.cbs; e.cbs = []; c.forEach(f => f()); };
+    i.src = src;
+  }
+  if (e.im || e.err) return e.im;
+  if (onLoad && !e.cbs.includes(onLoad)) e.cbs.push(onLoad);
+  return null;
+}
+// Дочекатися всіх картинок сторінки (експорт PDF, мініатюри, Помічник) — renderPage синхронний
+export const preloadItems = p => Promise.all(itemsOf(p).filter(it => it.t === 'img' && it.src).map(it => new Promise(res => { if (itemImg(it.src, res) || (IMC.get(it.src) || {}).err) res(); })));
+// точка сторінки → локальні координати об'єкта (з урахуванням повороту)
+export function itemLocal(it, x, y) {
+  if (!it.r) return [x - it.x, y - it.y];
+  const cx = it.x + it.w / 2, cy = it.y + it.h / 2, c = Math.cos(-it.r), s = Math.sin(-it.r), dx = x - cx, dy = y - cy;
+  return [dx * c - dy * s + it.w / 2, dx * s + dy * c + it.h / 2];
+}
+export function itemHit(it, x, y, pad = 0) { const [lx, ly] = itemLocal(it, x, y); return lx >= -pad && ly >= -pad && lx <= it.w + pad && ly <= it.h + pad; }
+// Рамка (AABB) об'єкта з поворотом: [x0, y0, x1, y1] — як strokeBox, для ласо етапу 3
+export function itemBox(it) {
+  if (!it.r) return [it.x, it.y, it.x + it.w, it.y + it.h];
+  const cx = it.x + it.w / 2, cy = it.y + it.h / 2, c = Math.abs(Math.cos(it.r)), s = Math.abs(Math.sin(it.r)), hw = (it.w * c + it.h * s) / 2, hh = (it.w * s + it.h * c) / 2;
+  return [cx - hw, cy - hh, cx + hw, cy + hh];
+}
+// верхній об'єкт під точкою: t — тип ('tape' | 'img' | null — будь-який; стрічки лежать вище за картинки)
+export function itemAt(p, x, y, t, pad = 0) {
+  const its = itemsOf(p);
+  for (const k of t ? [t] : ['tape', 'img']) for (let i = its.length - 1; i >= 0; i--) if (its[i].t === k && itemHit(its[i], x, y, pad)) return its[i];
+  return null;
+}
+const rrect = (g, x, y, w, h, r) => { r = Math.max(0, Math.min(r, w / 2, h / 2)); g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
+// o: { open: Set id відкритих стрічок, skip: id об'єкта, якого не малювати, onLoad: перемалювати, коли картинка декодується }
+export function drawItem(g, it, ws, o) {
+  g.save();
+  if (it.r) { const cx = it.x + it.w / 2, cy = it.y + it.h / 2; g.translate(cx, cy); g.rotate(it.r); g.translate(-cx, -cy); }
+  if (it.t === 'img') {
+    const im = it.src ? itemImg(it.src, o && o.onLoad) : null;
+    if (im) g.drawImage(im, it.x, it.y, it.w, it.h);
+    else { g.fillStyle = '#E4E7EC'; g.fillRect(it.x, it.y, it.w, it.h); }
+  } else if (it.t === 'tape') {
+    const open = !!(o && o.open && o.open.has(it.id));
+    rrect(g, it.x, it.y, it.w, it.h, 4 * ws);
+    if (!open) { g.fillStyle = it.c || TAPES[0][0]; g.fill(); }
+    g.lineWidth = Math.max(1.5, 2.5 * ws); g.strokeStyle = it.e || tapeEdge(it.c);
+    if (open) g.setLineDash([8 * ws, 6 * ws]);
+    g.stroke();
+  }
+  g.restore();
+}
+
+// extra — штрих, що малюється зараз (для виділювача під чорнилом він стає в шар «під»); o — див. drawItem
+export function renderPage(g, p, im, extra, o) {
+  const ws = p.w / 1200, its = itemsOf(p), skip = o && o.skip;
   g.fillStyle = '#fff'; g.fillRect(0, 0, p.w, p.h);
   if (im) g.drawImage(im, 0, 0, p.w, p.h);
   if (p.tpl === 'lined' || p.tpl === 'grid') {
@@ -279,9 +418,11 @@ export function renderPage(g, p, im, extra) {
     g.stroke();
   }
   if (p.tpl === 'dots') { g.fillStyle = '#b8c2d3'; for (let y = 60 * ws; y < p.h; y += 60 * ws) for (let x = 60 * ws; x < p.w; x += 60 * ws) { g.beginPath(); g.arc(x, y, 3 * ws, 0, 7); g.fill(); } }
+  for (const it of its) if (it.t === 'img' && it.id !== skip) drawItem(g, it, ws, o);
   // шар «під»: новий виділювач (u) не зафарбовує текст і чорнило
   for (const s of p.strokes) if (s.u) drawStroke(g, s, ws);
   if (extra && extra.u) drawStroke(g, extra, ws);
   for (const s of p.strokes) if (!s.u) drawStroke(g, s, ws);
   if (extra && !extra.u) drawStroke(g, extra, ws);
+  for (const it of its) if (it.t === 'tape' && it.id !== skip) drawItem(g, it, ws, o);
 }

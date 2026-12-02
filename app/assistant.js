@@ -75,7 +75,8 @@ const GORDER = ['plan', 'create', 'change', 'del'];
 
 // Розмітка відповіді: **жирний**, `код`, списки, посилання на сторінки [с. N]
 const REF_RE = /(\*\*[^*]+\*\*|`[^`]+`|\[(?:с|c|С|S|s)\.?\s*\d+(?:\s*[–-]\s*\d+)?\])/g;
-function AText({ text, refDoc, onRef }) {
+// експорт — для картки Помічника в редакторі (та сама розмітка, що в панелі)
+export function AText({ text, refDoc, onRef }) {
   const inline = (str, k) => String(str).split(REF_RE).map((p, i) => {
     const key = k + '-' + i;
     const m = p.match(/^\[(?:с|c|С|S|s)\.?\s*(\d+)(?:\s*[–-]\s*(\d+))?\]$/);
@@ -138,6 +139,15 @@ export default function Assistant(props) {
   // контекст / текст ззовні: з редактора («Помічник» у шапці), «Зробити картки» в Матеріалах, «Скласти план із ШІ» в порожньому дні
   useEffect(() => {
     if (!pending) return;
+    // «Продовжити в чаті» з картки Помічника на сторінці: розмова переходить у панель новою розмовою з тим самим контекстом
+    if (Array.isArray(pending.msgs) && pending.msgs.length) {
+      const id = Date.now(), ms = pending.msgs.map((m, i) => ({ role: m.role === 'user' ? 'user' : 'model', text: String(m.text || ''), ...(m.role === 'user' && pending.ctx ? { ctx: ctxLabel(pending.ctx) } : {}), ts: id + i }));
+      const first = ms.find(m => m.role === 'user');
+      setChats(cs => [{ id, title: chatTitle(first ? first.text : ''), mode: 'chat', ctx: pending.ctx || null, msgs: ms, upd: id }, ...cs].slice(0, MAX_CHATS));
+      setCurId(id); setView('chat'); clearPending();
+      setTimeout(() => taRef.current && taRef.current.focus(), 50);
+      return;
+    }
     if (pending.ctx) setCtx(pending.ctx);
     if (pending.text && pending.send) send(pending.text, pending.ctx ? { ctx: pending.ctx } : {});
     else if (pending.text) { setInp(pending.text); setTimeout(() => taRef.current && taRef.current.focus(), 50); }
