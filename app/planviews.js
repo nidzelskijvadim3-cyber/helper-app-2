@@ -47,7 +47,7 @@ export function dayData(d, items, plan, today) {
 const summary = (dd, compact) => [dd.timed.filter(e => !e.cxl).length ? tfp(dd.timed.filter(e => !e.cxl).length, ["{n} подія", "{n} події", "{n} подій"]) : '', dd.nTasks ? tfp(dd.nTasks, ["{n} задача", "{n} задачі", "{n} задач"]) : '', !compact && dd.pd && dd.pd.freeMin ? tf("вільно {dur}", { dur: fmtDur(dd.pd.freeMin) }) : ''].filter(Boolean).join(' · ');
 
 // ===== Тиждень =====
-export function WeekView({ items, plan, cfg, now, sel, grid, onDay, onEdit, onAddPairs }) {
+export function WeekView({ items, plan, cfg, now, sel, grid, narrow, onDay, onEdit, onAddPairs }) {
   const today = ymd(now), nowMin = now.getHours() * 60 + now.getMinutes();
   const ws = weekStart(sel);
   const days = Array.from({ length: 7 }, (_, k) => dayData(addD(ws, k), items, plan, today));
@@ -61,15 +61,29 @@ export function WeekView({ items, plan, cfg, now, sel, grid, onDay, onEdit, onAd
   const HH = 46;
   const y = m => ((m - h0 * 60) / 60) * HH;
   const label = x => cap1(new Date(x.d + 'T00:00:00').toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' }));
-  const blk = (x, b) => {
+  // V-01: у вузькій колонці паралельні події не ділять ширину нижче ~64 px — видно першу, решта «+N» (повні назви в aria-label)
+  // колонка дня ~120–165 px: паралельні події не ділять її — видно першу, решта «+N» (V-01, рішення Design Mentor)
+  const maxLanes = 1; void narrow;
+  const blk = (x, b, hidden = []) => {
     const past = x.d < today || (x.d === today && b.e <= nowMin), cur = x.d === today && b.s <= nowMin && nowMin < b.e;
     const it = items.find(i => i.id === b.id), sug = b.kind === 'sug', ht = Math.max(20, y(b.e) - y(b.s) - 2);
-    const cls = 'wblk tblk c-' + normA(b.area) + (sug ? ' sug' : '') + (b.kind === 'exam' ? ' exam' : '') + (past && !sug ? ' past' : '') + (past && sug ? ' sug-p' : '') + (cur && !sug && !b.cxl ? ' is-cur' : '') + (ht < 34 ? ' row1' : '') + (b.cxl ? ' cxl' : '');
+    const cls = 'wblk tblk c-' + normA(b.area) + (sug ? ' sug' : '') + (b.kind === 'exam' ? ' exam' : '') + (past && !sug ? ' past' : '') + (past && sug ? ' sug-p' : '') + (cur && !sug && !b.cxl ? ' is-cur' : '') + (ht < 34 ? ' row1' : ht < 60 ? ' mid' : '') + (b.cxl ? ' cxl' : '') + (hidden.length ? ' has-more' : '');
+    const nm = b => (b.kind === 'exam' && !examHasWord(b.t) ? tr("Іспит") + ': ' : '') + b.t + ', ' + hhmm(b.s) + '–' + hhmm(b.e);
+    const aria = nm(b) + (b.part ? ' (' + b.part + ')' : '') + (sug ? ', ' + tr("запропоновано") : '') + (b.cxl ? ', ' + tr("скасовано") : '') + (b.src === 'ical' ? ', ' + tr("з розкладу") : '') + (hidden.length ? '. ' + tf("Ще в цей час: {list}", { list: hidden.map(nm).join('; ') }) : '');
+    // V-04: < 34 px — один рядок «назва · час»; 34–70 — назва + час; ≥ 70 — ще й «запропоновано»
     return <button key={b.kind + b.id + b.s} className={cls} style={{ top: y(b.s) + 1, height: ht, left: 'calc(' + (b.col / b.n * 100) + '% + 3px)', width: 'calc(' + (100 / b.n) + '% - 6px)' }}
-      onClick={() => it && onEdit(it)} aria-label={(b.kind === 'exam' && !examHasWord(b.t) ? tr("Іспит") + ': ' : '') + b.t + ', ' + hhmm(b.s) + '–' + hhmm(b.e) + (sug ? ', ' + tr("запропоновано") : '') + (b.cxl ? ', ' + tr("скасовано") : '') + (b.src === 'ical' ? ', ' + tr("з розкладу") : '')}>
-      <span className="tblk-n">{b.kind === 'exam' && <span className="dia" aria-hidden="true" />}{b.t}{b.part ? ' (' + b.part + ')' : ''}{b.src === 'ical' && <SrcMark />}</span>
-      {ht >= 34 && <span className="tblk-s num">{sug ? hhmm(b.s) + '–' + hhmm(b.e) : hhmm(b.s)}{sug && <> · <em>{tr("запропоновано")}</em></>}</span>}
+      onClick={() => it && onEdit(it)} aria-label={aria}>
+      <span className="tblk-n">{b.kind === 'exam' && <span className="dia" aria-hidden="true" />}{b.t}{ht >= 34 && b.part ? ' (' + b.part + ')' : ''}{b.src === 'ical' && <SrcMark />}</span>
+      <span className="tblk-s num">{ht >= 34 && sug ? hhmm(b.s) + '–' + hhmm(b.e) : hhmm(b.s)}{sug && ht >= 70 && <> · <em>{tr("запропоновано")}</em></>}</span>
+      {hidden.length > 0 && <span className="wblk-more num" aria-hidden="true">+{hidden.length}</span>}
     </button>;
+  };
+  // розкладка колонки: скасовані — під активними на всю ширину (V-02), активні — колонками, зайве — у «+N»
+  const colBlocks = x => {
+    const act = lanes(x.all.filter(b => !b.cxl));
+    const vis = act.filter(b => b.col < maxLanes).map(b => ({ ...b, n: Math.min(b.n, maxLanes) }));
+    const hid = act.filter(b => b.col >= maxLanes);
+    return [...x.all.filter(b => b.cxl).map(b => blk(x, { ...b, col: 0, n: 1 })), ...vis.map(b => blk(x, b, b.col === maxLanes - 1 ? hid.filter(o => o.s < b.e && o.e > b.s) : []))];
   };
   if (grid) return <div className="wk2" role="group" aria-label={tr("Тиждень")}>
     {empty && <div className="wk2-empty"><p>{tr("Додайте пари — один раз на семестр")}</p><button className="tbtn" onClick={onAddPairs}>{tr("Додати пари")}</button></div>}
@@ -85,16 +99,16 @@ export function WeekView({ items, plan, cfg, now, sel, grid, onDay, onEdit, onAd
     </div>
     <div className="wk2-nt">
       <span className="tlbl">{tr("Без часу")}</span>
-      {days.map(x => <div key={x.d} className="wk2-ntc">{x.untimed.slice(0, 3).map(u => { const it = items.find(i => i.id === u.id); return <button key={u.k + u.id} className="term" onClick={() => it && onEdit(it)}>
+      {days.map(x => <div key={x.d} className="wk2-ntc">{x.untimed.slice(0, x.untimed.length > 2 ? 1 : 2).map(u => { const it = items.find(i => i.id === u.id); return <button key={u.k + u.id} className="term" onClick={() => it && onEdit(it)}>
         {u.k === 'exam' ? <span className="dia" role="img" aria-label={tr("іспит")} /> : u.k === 'dl' ? <I n="flag" s={14} /> : <Dot a={u.area} />}<span>{u.t}</span></button>; })}
-        {x.untimed.length > 3 && <button className="term more" onClick={() => onDay(x.d)} aria-label={tf("ще {n}", { n: x.untimed.length - 3 })}>{tf("+{n}", { n: x.untimed.length - 3 })}</button>}</div>)}
+        {x.untimed.length > 2 && <button className="term more" onClick={() => onDay(x.d)} aria-label={tf("ще {n}", { n: x.untimed.length - 1 }) + ': ' + x.untimed.slice(1).map(u => u.t).join(', ')}>{tf("+{n}", { n: x.untimed.length - 1 })}</button>}</div>)}
     </div>
     <div className="wk2-sc" ref={scRef}>
       <div className="wk2-g" style={{ height: (h1 - h0) * HH + 8 }}>
         <div className="wk2-ax">{Array.from({ length: h1 - h0 + 1 }, (_, k) => <span key={k} className="tl2-h num" style={{ top: k * HH }} aria-hidden="true">{String(h0 + k).padStart(2, '0')}:00</span>)}</div>
         {Array.from({ length: h1 - h0 + 1 }, (_, k) => <div key={k} className="wk2-r" style={{ top: k * HH }} />)}
         {days.map(x => <div key={x.d} className={'wk2-col' + (x.load === 'off' ? ' off' : '')}>
-          {lanes(x.all).map(b => blk(x, b))}
+          {colBlocks(x)}
           {x.d === today && nowMin >= h0 * 60 && nowMin <= h1 * 60 && <div className="wk2-now" style={{ top: y(nowMin) - 1 }} aria-hidden="true" />}
         </div>)}
       </div>
@@ -137,7 +151,7 @@ export function MonthView({ items, plan, now, cm, sel, setSel, onDay, onEdit, on
     const dots = dl.slice(0, 3), more = dl.length - dots.length;
     const pd = dd.pd, pct = pd && pd.limitMin ? Math.min(100, Math.round(pd.studyMin / pd.limitMin * 100)) : 0;
     const aria = [cap1(new Date(d + 'T00:00:00').toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' })),
-      dl.length ? tfp(dl.length, ["{n} термін", "{n} терміни", "{n} термінів"]) : '', ex.length ? tr("іспит") + ': ' + ex.map(e => e.t).join(', ') : '', dd.load === 'over' ? tr("бракує часу") : '', d === today ? tr("сьогодні") : ''].filter(Boolean).join(', ');
+      dl.length ? tfp(dl.length, ["{n} термін", "{n} терміни", "{n} термінів"]) : '', ex.length ? tr("іспит") + ': ' + ex.map(e => e.t).join(', ') : '', dd.load && dd.load !== 'over' && dd.load !== 'empty' ? tr(LOADL[dd.load]) : '', dd.load === 'over' ? tr("бракує часу") : '', d === today ? tr("сьогодні") : ''].filter(Boolean).join(', ');
     return <button key={d} className={'mc2' + (inM(d) ? '' : ' out') + (d === today ? ' td' : '') + (d === sel ? ' sel' : '')} aria-pressed={d === sel} aria-label={aria}
       onClick={() => setSel(d)} onDoubleClick={() => onDay(d)}>
       <span className="mc2-d num">{+d.slice(8)}</span>
@@ -161,9 +175,9 @@ export function MonthView({ items, plan, now, cm, sel, setSel, onDay, onEdit, on
       <div className="alarm-a"><button className="tbtn" onClick={() => moveWeek(l)} aria-label={tr("Перенести на тиждень") + ': ' + l.t}>{tr("На тиждень")}</button></div></div>)}
     {(dl.length > 0 || exU.length > 0) && <><h3 className="tlbl mpan-h">{tr("Терміни")}</h3>
       {exU.map(u => { const it = items.find(i => i.id === u.id); return <button key={'x' + u.id} className="mpan-r" onClick={() => it && onEdit(it)}><span className="dia" role="img" aria-label={tr("іспит")} /><span className="mpan-b"><span>{u.t}</span></span></button>; })}
-      {dl.map(i => <button key={i.id} className={'mpan-r' + (i.done ? ' done' : '')} onClick={() => onEdit(i)}><I n="flag" s={16} /><span className="mpan-b"><span>{i.t}</span><span className="cap"><Dot a={i.area} /> {tr(AREA[normA(i.area)])}{Number(i.h) > 0 ? ' · ' + fmtDur(Number(i.h) * 60) : ''}</span></span></button>)}</>}
+      {dl.map(i => <button key={i.id} className={'mpan-r' + (i.done ? ' done' : '')} onClick={() => onEdit(i)}><I n="flag" s={16} /><span className="mpan-b"><span>{i.t}{i.done && <span className="vh">, {tr("виконано")}</span>}</span><span className="cap"><Dot a={i.area} /> {tr(AREA[normA(i.area)])}{Number(i.h) > 0 ? ' · ' + fmtDur(Number(i.h) * 60) : ''}</span></span></button>)}</>}
     {evs.length > 0 && <><h3 className="tlbl mpan-h">{tr("Події")}</h3>
-      {evs.map(e => { const it = items.find(i => i.id === e.id); return <button key={'e' + e.id} className="mpan-e" onClick={() => it && onEdit(it)}><b className="num">{hhmm(e.s)}</b><i className={'wkl-bar c-' + normA(e.area)} aria-hidden="true" /><span>{e.kind === 'exam' && !examHasWord(e.t) ? tr("Іспит") + ': ' : ''}{e.t}{e.e - e.s >= 180 ? ' · ' + tf("до {time}", { time: hhmm(e.e) }) : ''}</span></button>; })}</>}
+      {evs.map(e => { const it = items.find(i => i.id === e.id); return <button key={'e' + e.id} className={'mpan-e' + (e.cxl ? ' cxl' : '')} onClick={() => it && onEdit(it)}><b className="num">{hhmm(e.s)}</b><i className={'wkl-bar c-' + normA(e.area)} aria-hidden="true" />{e.cxl && <em className="cxl-w">{tr("скасовано")}</em>}<span>{e.kind === 'exam' && !examHasWord(e.t) ? tr("Іспит") + ': ' : ''}{e.t}{e.e - e.s >= 180 ? ' · ' + tf("до {time}", { time: hhmm(e.e) }) : ''}</span></button>; })}</>}
     {!dl.length && !evs.length && !exU.length && <p className="cap">{tr("На цей день нічого немає")}</p>}
     <div className="mpan-a"><button className="tbtn pri" onClick={() => onAdd(sel)}><I n="plus" s={18} />{tr("Задача на цей день")}</button><button className="tbtn" onClick={() => onDay(sel)}>{tr("Відкрити день")}<I n="r" s={16} /></button></div>
   </section>;

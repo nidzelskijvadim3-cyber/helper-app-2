@@ -72,7 +72,13 @@ function Menu({ label, items, cls = '' }) {
   const btn = useRef(null), box = useRef(null);
   useEffect(() => {
     if (!open) return;
-    const k = e => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); btn.current && btn.current.focus(); } };
+    const k = e => {
+      if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); btn.current && btn.current.focus(); return; }
+      if (!box.current || !box.current.contains(document.activeElement)) return;
+      const bs = [...box.current.querySelectorAll('button')], i = bs.indexOf(document.activeElement);
+      const go = j => { e.preventDefault(); const b = bs[(j + bs.length) % bs.length]; if (b) b.focus(); };
+      if (e.key === 'ArrowDown') go(i + 1); else if (e.key === 'ArrowUp') go(i - 1); else if (e.key === 'Home') go(0); else if (e.key === 'End') go(bs.length - 1);
+    };
     const d = e => { if (box.current && !box.current.contains(e.target) && !btn.current.contains(e.target)) setOpen(false); };
     document.addEventListener('keydown', k, true); document.addEventListener('pointerdown', d, true);
     const f = box.current && box.current.querySelector('button'); if (f) f.focus();
@@ -325,7 +331,7 @@ export default function Today(p) {
     const lw = b.n > 1 ? { left: 'calc(' + (b.col / b.n * 100) + '% + ' + (b.col ? 2 : 0) + 'px)', width: 'calc(' + (100 / b.n) + '% - 4px)', right: 'auto' } : null;
     return <button key={b.kind + b.id + '-' + b.s} className={cls} style={{ top, height: ht, ...lw }} onClick={() => it && onEdit(it)} aria-label={aria}>
       <span className="tblk-n">{ex && <span className="dia" aria-hidden="true" />}{b.t}{b.src === 'ical' && <SrcMark />}</span>
-      <span className="tblk-s num">{sub.join(' · ')}{sug && <> · <em>{tr("запропоновано")}</em></>}</span>
+      <span className="tblk-s num">{sub.join(' · ')}{sug && ht >= 70 && <> · <em>{tr("запропоновано")}</em></>}</span>
     </button>;
   };
   const timeline = <section className="card tl2" aria-labelledby="tl2-h">
@@ -343,7 +349,7 @@ export default function Today(p) {
       }}>
         {Array.from({ length: h1 - h0 + 1 }, (_, k) => { const m = (h0 + k) * 60; const hideLbl = showNow && Math.abs(nowMin - m) < 20; return <div key={k} className="tl2-r" style={{ top: k * HH }}>{!hideLbl && <span className="tl2-h num" aria-hidden="true">{pad2(h0 + k)}:00</span>}</div>; })}
         {freeW.map(w => <div key={'f' + w.s} className="tl2-free num" style={{ top: y(Math.max(w.s, nowMin)) + 4 }} aria-hidden="true">{tf("вільно {start}–{end}", { start: hhmm(Math.max(w.s, Math.ceil(nowMin / 15) * 15)), end: hhmm(w.e) })}</div>)}
-        <div className="tl2-items">{lanes(allTl).map(tlBlock)}</div>
+        <div className="tl2-items">{allTl.filter(b => b.cxl).map(b => tlBlock({ ...b, col: 0, n: 1 }))}{lanes(allTl.filter(b => !b.cxl)).map(tlBlock)}</div>
         {showNow && <><div className="tl2-now" style={{ top: y(nowMin) - 1 }} aria-hidden="true" /><div className="tl2-nowb num" style={{ top: y(nowMin) }} aria-hidden="true">{hhmm(nowMin)}</div></>}
       </div>
     </div>
@@ -425,6 +431,14 @@ export function QuickAdd(p) {
     return { ev, t: a.t, area: ov.area || a.area, h: a.h || 1, hSet: a.hSet, date, time: ev ? (time || '09:00') : time, repeat: a.repeat || 'none', pri: ov.noPri ? 1 : a.pri || 1, folder: ov.folder !== undefined ? ov.folder : a.folder, folderAmb: ov.folder !== undefined ? null : a.folderAmb, folderMiss: ov.folder !== undefined ? '' : a.folderMiss, areaSet: a.areaSet };
   };
   const rec = buildRec(parsed);
+  // A12: «Розпізнано: …» — один live-рядок через 600 мс після паузи введення, лише якщо розбір змінився
+  const said = useRef('');
+  const recTxt = rec ? [rec.ev ? tr("Подія") : tr("Задача"), rec.date ? (rec.ev ? fmtDate(rec.date) : tf("до {date}", { date: fmtDate(rec.date) })) : '', rec.time || '', rec.hSet ? fmtDur(rec.h * 60) : tr("≈1 год"), tr(AREA[normA(rec.area)]), rec.pri === 2 ? tr("Важливо") : ''].filter(Boolean).join(', ') : '';
+  useEffect(() => {
+    if (!recTxt || recTxt === said.current) return;
+    const tm = setTimeout(() => { said.current = recTxt; announce(tf("Розпізнано: {what}", { what: recTxt })); }, 600);
+    return () => clearTimeout(tm);
+  }, [recTxt]);
   const reset = () => { setText(''); setParsed(null); setOv({}); setErr(false); };
   const submit = () => {
     // розбір ще раз (без затримки debounce), щоб Enter одразу після друку брав увесь текст

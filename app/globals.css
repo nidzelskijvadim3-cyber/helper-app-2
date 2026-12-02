@@ -2370,3 +2370,119 @@ h2.tlbl,h3.tlbl{font-family:var(--font-body);font-weight:600}
 .icsd-src svg{flex:none;margin-top:1px}
 .prc>.prc-sub{margin:0 0 var(--s-5);padding:0 0 var(--s-4);border-top:0;border-bottom:var(--line) solid var(--bd2)}
 .icsd{padding:var(--s-5)!important}.icsd .shd{padding:0 0 var(--s-2)}
+
+/* =====================================================================
+   Виправлення за аудитами redesign-a11y (A*) і redesign-visual-qa (V-*)
+   ===================================================================== */
+/* A4: дні сусіднього місяця — читабельний контраст (кнопки активні) */
+.mc2.out .mc2-d{color:var(--tx3);font-weight:400}
+/* A13: зона натискання чипа 44 px по висоті (візуально 36) */
+.qchip::before{content:"";position:absolute;left:0;right:0;top:-4px;bottom:-4px}
+.qchip select,.qchip-x{position:relative;z-index:1}
+/* A15: лінія «зараз» під блоками — не перекреслює текст поточної події; видна на осі, у вільних проміжках і краєм блоку */
+.tl2-items{z-index:1}
+.tl2-now{z-index:0}
+.tl2-nowb{z-index:2}
+.tblk.is-cur{box-shadow:inset 0 0 0 1px var(--accent-bd),inset 3px 0 0 var(--accent)}
+.wk2-now{z-index:0}.wblk{z-index:1}
+/* A11: видимий підпис поля посилання */
+.ics-lbl{display:block;margin:var(--s-2) 0 4px}
+/* V-01: перенос по словах, назва ≤ 2 рядки з трикрапкою; «+N» для прихованих паралельних подій */
+.wblk .tblk-n{overflow-wrap:break-word;word-break:normal;-webkit-hyphens:auto;hyphens:auto;-webkit-line-clamp:2}
+.wblk.row1 .tblk-n{-webkit-line-clamp:1;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wblk.row1{flex-direction:row;align-items:center;gap:4px}
+.wblk.row1 .tblk-s{flex:none}
+.wblk .tblk-s{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wblk.has-more{padding-right:28px}
+.wblk-more{position:absolute;top:4px;right:4px;min-width:22px;height:20px;padding:0 4px;border-radius:var(--r-pill);background:var(--tx);color:var(--bg);font-size:var(--fs-xs);font-weight:600;line-height:20px;text-align:center}
+/* V-02: скасовані — під активними, прозорі */
+.tblk.cxl{z-index:0;opacity:.75;background:transparent;border:var(--line) dashed var(--bd-field);border-left:var(--strip) solid var(--bd-field)}
+.tblk:not(.cxl){z-index:1}
+/* A6: на вузьких екранах мета блоку переноситься, а не ріжеться з обох боків */
+@container region (max-width:419px){.tblk:not(.row1) .tblk-s{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}}
+/* V-03: тривога — нейтральна поверхня з лінією; малинові лише іконка й заголовок (рожевий тон — тільки «Зараз») */
+.alarm{background:var(--surface);border:var(--line) solid var(--bd)}
+.alarm.in{border:0;border-top:var(--line) solid var(--bd2);border-radius:0}
+.mpan .alarm{background:var(--surface)}
+/* V-05: iPad портрет — «Зараз» 2/3 і «Не забути» 1/3 в один ряд */
+@container region (min-width:860px) and (max-width:1099px){
+  .today:not(.plan-day) .td-grid{grid-template-columns:2fr 1fr;grid-template-areas:"now also" "alarm alarm" "tasks tasks" "tl tl";column-gap:var(--s-4)}
+  .today:not(.plan-day) .td-also{margin-top:0}
+  .today:not(.plan-day) .also2-l{flex-direction:column}
+  .today:not(.plan-day) .also2-l .ach{width:100%}
+}
+/* V-06: права колонка Навчання */
+.tsc{padding:var(--s-5)!important;margin:0!important}
+.tsc-hd{display:flex;align-items:center;justify-content:space-between;gap:var(--s-3);margin-bottom:var(--s-3)}
+.tsc-hd h2{margin:0}
+.tsc-e{padding:var(--s-6) 0;text-align:center}
+.tsc-e .hint{justify-content:center}
+.tsc .lsec{margin:0}
+/* V-16: рядок іспиту в Навчанні */
+.exr2-t{flex-wrap:wrap;gap:4px 8px}
+.exr2-n{font-weight:600}.exr2-w{font-weight:400;color:var(--tx2)}
+/* V-07: «Усі» в «Папір» */
+.allv .card{padding:var(--s-4)}
+.allv .sec{font-size:var(--fs-xs);letter-spacing:var(--ls-label);color:var(--tx3)}
+.allv .it .t{font-size:var(--fs-sm);font-weight:500}
+.allv .meta{font-size:var(--fs-cap);gap:4px 10px;align-items:center}
+.allv .meta .tcat{display:inline-flex;align-items:center;gap:6px;color:var(--tx2);font-weight:500}
+.evt{width:44px;flex:none;padding-top:2px;font-size:var(--fs-cap);font-weight:600;color:var(--tx);text-align:left}
+.exr{background:var(--surface)!important;border:var(--line) solid var(--bd)!important;border-left:var(--line) solid var(--bd)!important;border-radius:var(--r-md)!important;color:var(--tx)}
+.exr .exr-t{font-size:var(--fs-sm)}.exr .exr-m{color:var(--tx2);font-size:var(--fs-cap)}
+.exr .dia{margin:0 6px}
+.allv.md{grid-template-columns:minmax(0,var(--list-w)) minmax(0,1fr)}
+.md-d{max-width:none;background:var(--surface);border:var(--line) solid var(--bd);border-radius:var(--r-lg)}
+.md-e{display:flex;flex-direction:column;align-items:center;gap:var(--s-2);margin:var(--s-8) 0;color:var(--tx3)}
+.md-e-t{margin:0;font-weight:600;font-size:var(--fs-sm);color:var(--tx)}
+.md-e .hint{max-width:360px;text-align:center;justify-content:center}
+.allv .it-on{background:var(--fill);border-radius:var(--r-md)}
+/* V-08: скасовані в панелі Місяця */
+.mpan-e.cxl span{text-decoration:line-through;color:var(--tx2)}
+.mpan-e.cxl .cxl-w{font-style:normal;text-decoration:none;display:inline}
+/* V-09: кільце фокуса картки повторення повторює її радіус (всередині картки) */
+button.flip{border-radius:var(--r-lg)}
+button.flip:focus-visible{outline:var(--focus-w) solid var(--accent-tx);outline-offset:-4px}
+/* V-10: кнопки оцінки — один вторинний стиль, без кольору помилки й заливки; на телефоні в один ряд */
+.rvs-g{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+.rg,.rg.again,.rg.good,.rg.easy{grid-column:auto!important;flex-direction:column!important;min-height:60px;gap:2px;background:var(--surface);border:var(--line) solid var(--bd);color:var(--tx);border-radius:var(--r-md)}
+.rg .rg-t,.rg.again .rg-t{color:var(--tx);font-weight:600;font-size:var(--fs-sm)}
+.rg .rg-s,.rg.good .rg-s{color:var(--tx2);opacity:1;font-size:var(--fs-cap)}
+@media (hover:hover){.rg:hover{background:var(--hover)}}
+/* V-11: телефонні Налаштування — список і екран розділу */
+.setn-ph{display:flex;flex-direction:column;gap:2px;margin-top:var(--s-2)}
+.setn-ph .setn-i{min-height:56px}
+.setn-ph .setn-i>svg:last-child{color:var(--tx3);flex:none}
+.seth-b{display:inline-flex;align-items:center;gap:4px;min-height:44px;margin:0 0 var(--s-2) -6px;padding:0 6px;font-weight:500}
+.setd-ph .setd-t{font-family:var(--font-display);font-size:var(--fs-t1);font-weight:600;margin:0 0 4px}
+.setd .card .btn,.setd .card .btn2{width:auto}
+.setd .card .row{flex-wrap:wrap}
+/* V-12 */
+.btn-ic{display:inline-flex;align-items:center;gap:var(--s-2)}
+.prc-man{margin-top:0}
+/* V-13: «Окремо по днях» — розкривний пункт із шевроном; групи без рамки fieldset */
+.dayg{border:0;padding:0;margin:0 0 var(--s-3)}
+.dayg-l{padding:0;margin:0 0 6px;font-size:var(--fs-sm);font-weight:600}
+.dayd summary{color:var(--accent-tx);font-weight:500;list-style:none;gap:6px}
+.dayd summary::-webkit-details-marker{display:none}
+.dayd summary::after{content:"\203A";font-size:20px;line-height:1;transition:transform var(--dur-2) var(--ease-standard)}
+.dayd[open] summary::after{transform:rotate(90deg)}
+/* V-14: заголовок тижня на телефоні; запас під FAB і таб-бар */
+@media (max-width:599px){.ph2-t h1{font-size:var(--fs-t2)}}
+.wkl{padding-bottom:88px}
+/* V-15: «Далі» на телефоні — назва повністю, «через …» другим рядком */
+@container region (max-width:599px){.nw-next{flex-wrap:wrap;row-gap:2px}.nw-nt{white-space:normal}.nw-in{flex-basis:100%;padding-left:52px}}
+/* V-18: «Без часу» в один рядок на запис; сітка тижня від доступної висоти */
+.term span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.wk2-ntc{min-height:40px}
+.wk2-sc{max-height:calc(100dvh - 290px)}
+/* V-19: радіуси й шрифти лише зі шкали; активний аватар — інверсія */
+.seg2 button{border-radius:var(--r-sm)}
+.wk2-ch,.term,.tblk{border-radius:var(--r-sm)}
+.allv .note{font-size:var(--fs-cap)}
+.me.cur{background:var(--tx);color:var(--bg);border-color:var(--tx);box-shadow:none}
+.wblk.mid .tblk-n{-webkit-line-clamp:1}
+.wblk .tblk-n{overflow-wrap:normal}
+/* V-19: заголовки .disp.t3/.t2 поза «Сьогодні» (панель Місяця, Навчання) — розмір зі шкали, а не 1.5em */
+.disp.t3{font-size:var(--fs-t3);line-height:var(--lh-head);margin:0}.disp.t2{font-size:var(--fs-t2)}
+.mpan-e .cxl-w{font-style:normal;font-size:var(--fs-cap);color:var(--wn);font-weight:600;flex:none}

@@ -1405,6 +1405,18 @@ export const DE = {
  "Примітка лишається після оновлення розкладу.": "Die Notiz bleibt nach dem Aktualisieren erhalten.",
  "скасовано": "abgesagt",
  "з розкладу": "aus dem Stundenplan",
+ // ===== Виправлення за аудитами =====
+ "Тут можна змінити назву, термін, тривалість і повтор. Нову задачу додайте полем угорі.": "Hier änderst du Titel, Frist, Dauer und Wiederholung. Neue Aufgaben fügst du oben im Feld hinzu.",
+ "Тестів ще немає": "Noch keine Tests",
+ "Помічник складе питання з вашої нотатки, набору карток або теми.": "Der Assistent erstellt Fragen aus deiner Notiz, einem Kartenstapel oder einem Thema.",
+ "Додані вручну": "Manuell hinzugefügt",
+ "Пари з розкладу за посиланням додаються автоматично. Вручну — лише те, чого в ньому немає.": "Kurse aus dem Stundenplan-Abo kommen automatisch. Manuell nur, was dort fehlt.",
+ "через {n} день": "in {n} Tag",
+ "через {n} днів": "in {n} Tagen",
+ "{n} вручну": "{n} manuell",
+ "Розпізнано: {what}": "Erkannt: {what}",
+ "Ще в цей час: {list}": "Zur selben Zeit außerdem: {list}",
+ "виконано": "erledigt",
 };
 // Множина: українська — 3 форми (1 картка, 2 картки, 5 карток), німецька — 2 (переклад форм f1 і f5).
 export function plural(n, f1, f2, f5) {
