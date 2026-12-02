@@ -13,7 +13,7 @@ const metaKey = () => nsKey('helper-backup');
 export const getBkMeta = () => { try { return JSON.parse(localStorage.getItem(metaKey()) || '{}') || {}; } catch (e) { return {}; } };
 export const setBkMeta = p => { try { localStorage.setItem(metaKey(), JSON.stringify({ ...getBkMeta(), ...p })); } catch (e) {} };
 
-const STATE_KEYS = ['items', 'cap', 'start', 'cards', 'notes', 'tests', 'folders', 'chats', 'chatCur', 'aiLast', 'ui'];
+const STATE_KEYS = ['items', 'cap', 'start', 'day', 'cards', 'notes', 'tests', 'folders', 'chats', 'chatCur', 'aiLast', 'ui'];
 const clean = p => { if (!p || typeof p !== 'object') return p; const { _u, ...rest } = p; return rest; };
 
 // Збирає Blob частинами: великі сторінки (фото, скани) не склеюються в один рядок у пам'яті.

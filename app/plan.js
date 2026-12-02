@@ -66,7 +66,6 @@ export function migrateDay(cap, start) {
   if (Array.isArray(cap)) d.studyMax = d.studyMax.map((v, i) => { const c = Number(cap[i]); return cap[i] !== '' && cap[i] != null && Number.isFinite(c) && c >= 0 && c !== 2 && c !== OLD_CAP0[i] ? c : v; });
   const h = Number(start);
   if (start !== '' && start != null && Number.isInteger(h) && h >= 0 && h <= 23 && h !== 17) d.dayWin = d.dayWin.map(w => ({ ...w, s: pad(h) + ':00' }));
-  d.migrated = true;
   return d;
 }
 

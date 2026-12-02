@@ -5,9 +5,10 @@ import { FolderGlyph, FOLDER_COLORS, FICONS, LineIcon, isHex } from './folder-ic
 import { canMoveFolder, folderPath } from './lib';
 import { syncNow, syncStatus, getSyncMeta, setSyncOn } from './sync';
 import { nsKey, listAccounts, getActiveId, setActiveId, addAccount, activeAccount, deriveAccountId, validateCredentials } from './accounts';
-import { t as tr, loc, setLang, getLang, plural } from './i18n';
+import { t as tr, tf, loc, setLang, getLang, plural } from './i18n';
 import Assistant, { migrateChats, AiPanel } from './assistant';
-import { occurs, makePlan, isEv, isRep, isExam, openTasks, dayCount } from './plan';
+import { occurs, makePlan, isEv, isRep, isExam, openTasks, dayCount, normDay, migrateDay } from './plan';
+import Today, { fmtDur } from './today';
 import { localParse } from './qparse';
 import { buildBackup, downloadBlob, backupName, inspectBackup, applyBackup, getBkMeta, setBkMeta } from './backup';
 import { SC, SC_GROUPS, scFind, inField, composing, oneKeysOn, setOneKeys, keyLabel, announce } from './shortcuts';
@@ -15,31 +16,34 @@ import { normCard, needsNorm, preview as srsPreview, queue as srsQueue, nextUp, 
 
 const DN = ['Нд', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
 const DNF = ['неділя', 'понеділок', 'вівторок', 'середа', 'четвер', 'п’ятниця', 'субота'];
-const AREA = { study: 'Навчання', work: 'Робота', personal: 'Особисте', health: 'Здоров’я', home: 'Дім' };
+const AREA = { study: 'Навчання', work: 'Робота', personal: 'Особисте', health: 'Здоров’я', home: 'Побут' };
 const REP = { none: 'Не повторювати', daily: 'Щодня', weekdays: 'У будні', weekly: 'Щотижня' };
 const REPS = { daily: 'щодня', weekdays: 'у будні', weekly: 'щотижня' };
 // кольори папок = токени стилю C (у даних hex, малюються CSS-змінні, див. docs.js PALETTE_C)
 const ACCENTS = PALETTE_C.map(x => x[0]);
 // accent і font зафіксовані (акцент і шрифт задаються в globals.css); поля лишаються в даних для сумісності із синхронізацією, але ігноруються.
-const UI0 = { theme: 'dark', accent: '#0a84ff', font: 'sf', lang: 'uk', newPerDay: NEW_PER_DAY };
-// 4 розділи (стиль C): [ключ вкладки, підпис, іконка]. Колишні «Календар» і «Задачі» — види «Місяць» і «Усі» всередині Плану.
-const TABS = [['today', 'План', 'plan'], ['folders', 'Матеріали', 'mat'], ['cards', 'Навчання', 'cards'], ['ai', 'Помічник', 'ai1']];
+// theme: 'auto' — як у системі (для нових користувачів; збережений вибір не змінюється)
+const UI0 = { theme: 'auto', accent: '#0a84ff', font: 'sf', lang: 'uk', newPerDay: NEW_PER_DAY };
+// 5 розділів («Папір», main-screens-structure §1): [ключ вкладки, підпис, іконка]. «Сьогодні» — окремо від «План · День».
+// iPad: рейка з першими чотирма, «Помічник» унизу рейки відкриває панель; телефон: таб-бар з усіма п'ятьма. Налаштування — за аватаром.
+const TABS = [['today', 'Сьогодні', 'today'], ['plan', 'План', 'plan'], ['folders', 'Матеріали', 'mat'], ['cards', 'Навчання', 'study'], ['ai', 'Помічник', 'ai']];
 const VIEWS = [['day', 'День'], ['month', 'Місяць'], ['all', 'Усі']];
 const PV_KEY = 'helper-planview';
 const ICONS = {
-  plan: <><rect x="4" y="5" width="16" height="15" rx="3" /><path d="M8 3v4M16 3v4M4 10h16" /></>,
-  mat: <><path d="M6 3h9l3 3v15H6z" /><path d="M9 11h6M9 15h6" /></>,
+  plan: <><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" /><path d="M8 3v4M16 3v4M3.5 10h17M7.5 14h1.5M11.2 14h1.5M15 14h1.5M7.5 17.3h1.5M11.2 17.3h1.5" /></>,
+  mat: <path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2.2 2.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />,
+  study: <><rect x="2.5" y="7" width="14" height="14" rx="2.5" /><path d="M7 3h11.5A2.5 2.5 0 0 1 21 5.5V17" /></>,
   ai1: <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" />,
   plus: <path d="M12 5v14M5 12h14" />,
   chevL: <path d="M15 6l-6 6 6 6" />,
   chevR: <path d="M9 6l6 6-6 6" />,
   chevD: <path d="M6 9l6 6 6-6" />,
-  today: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  today: <><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" /><path d="M8 3v4M16 3v4M3.5 10h17" /><circle cx="12" cy="15.2" r="1.7" fill="currentColor" stroke="none" /></>,
   cal: <><rect x="3" y="4" width="18" height="17" rx="3" /><path d="M3 9h18M8 2v4M16 2v4M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01" /></>,
   tasks: <><path d="M9 6h12M9 12h12M9 18h12" /><path d="M3.5 6l1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2" /></>,
   notes: <><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 13h7M9 17h5" /></>,
   cards: <><rect x="3" y="7" width="14" height="12" rx="2" /><path d="M7 4h12a2 2 0 0 1 2 2v10" /></>,
-  ai: <><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" /><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z" /></>,
+  ai: <><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M19 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" /></>,
   folders: <><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></>,
   send: <path d="M12 19V5M5 12l7-7 7 7" />,
   image: <><rect x="3" y="4" width="18" height="16" rx="3" /><circle cx="9" cy="10" r="1.6" /><path d="M21 16l-5-5-8 8" /></>,
@@ -56,7 +60,7 @@ const ICONS = {
 };
 // чекбокс задачі: видимий квадрат 22px, зона натискання — label 44×44 (WCAG 2.5.8, HIG 44 pt)
 const Ck = ({ checked, onChange, label }) => <label className="ck"><input type="checkbox" checked={!!checked} onChange={onChange} aria-label={label} /></label>;
-const Icon = ({ n, s = 24 }) => <svg viewBox="0 0 24 24" width={s} height={s} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[n]}</svg>;
+const Icon = ({ n, s = 24 }) => <svg viewBox="0 0 24 24" width={s} height={s} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[n]}</svg>;
 
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
@@ -92,7 +96,7 @@ function layoutDay(blocks, evs, startMin) {
 }
 
 function applyActions(acts, st) {
-  let items = [...st.items], cap = [...st.cap], start = st.start, cards = [...st.cards], notes = [...(st.notes || [])], folders = [...(st.folders || [])], docOps = [], n = 0, k = 0;
+  let items = [...st.items], cap = [...st.cap], start = st.start, day = normDay(st.day), cards = [...st.cards], notes = [...(st.notes || [])], folders = [...(st.folders || [])], docOps = [], n = 0, k = 0;
   const nid = () => Date.now() + (k++);
   const today = ymd(new Date());
   const resolveF = v => {
@@ -105,7 +109,7 @@ function applyActions(acts, st) {
     const aid = Number(a.id);
     if (a.type === 'add_task' && a.t) {
       const rep = normRep(a.repeat), due = isDate(a.due) ? a.due : (rep !== 'none' ? today : '');
-      items.push({ id: nid(), kind: 'task', t: String(a.t), area: normArea(a.area), h: Number(a.h) > 0 ? Number(a.h) : 1, due, time: '', pri: Number(a.pri) === 2 ? 2 : 1, note: '', repeat: rep, until: normUntil(a.until, rep, due), folder: resolveF(a.folder), done: false }); n++;
+      items.push({ id: nid(), kind: 'task', t: String(a.t), area: normArea(a.area), h: Number(a.h) > 0 ? Number(a.h) : 1, due, time: isTime(a.time) && due ? a.time : '', pri: Number(a.pri) === 2 ? 2 : 1, note: '', repeat: rep, until: normUntil(a.until, rep, due), folder: resolveF(a.folder), done: false }); n++;
     } else if (a.type === 'add_event' && a.t && isDate(a.date)) {
       const rep = normRep(a.repeat);
       items.push({ id: nid(), kind: 'event', t: String(a.t), area: normArea(a.area), h: Number(a.h) > 0 ? Number(a.h) : 1, due: a.date, time: isTime(a.time) ? a.time : '09:00', pri: 1, note: '', repeat: rep, until: normUntil(a.until, rep, a.date), folder: resolveF(a.folder), done: false }); n++;
@@ -135,9 +139,11 @@ function applyActions(acts, st) {
       const l = items.length; items = items.filter(i => i.id !== aid); if (items.length < l) n++;
     } else if (a.type === 'set_capacity') {
       const d = Number(a.day), h = Number(a.h);
-      if (d >= 0 && d <= 6 && h >= 0) { cap[d] = h; n++; }
+      // «Максимум навчання» дня (модель ємності); старий cap теж оновлюємо — для старих версій на інших пристроях
+      if (d >= 0 && d <= 6 && h >= 0) { cap[d] = h; day = { ...day, studyMax: day.studyMax.map((v, i) => (i === d ? h : v)) }; n++; }
     } else if (a.type === 'set_start') {
-      const h = Number(a.hour); if (h >= 0 && h <= 23) { start = h; n++; }
+      // початок активних годин для всіх днів
+      const h = Number(a.hour); if (h >= 0 && h <= 23) { start = h; day = { ...day, dayWin: day.dayWin.map(w => ({ ...w, s: pad(h) + ':00' })) }; n++; }
     } else if (a.type === 'add_note' && a.text) {
       notes.unshift({ id: nid(), text: String(a.text), upd: Date.now(), folder: resolveF(a.folder) }); n++;
     } else if (a.type === 'create_folder' && a.name) {
@@ -159,7 +165,7 @@ function applyActions(acts, st) {
       items.push({ id: nid(), kind: 'event', exam: true, t: String(a.t).slice(0, 80), area: 'study', h: Number(a.h) > 0 ? Number(a.h) : 2, due: a.date, time: isTime(a.time) ? a.time : '', pri: 2, note: a.note ? String(a.note) : '', repeat: 'none', folder: resolveF(a.folder), done: false }); n++;
     }
   }
-  return { st: { items, cap, start, cards, notes, folders }, n, docOps };
+  return { st: { items, cap, start, day, cards, notes, folders }, n, docOps };
 }
 
 const clean = raw => String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
@@ -190,7 +196,7 @@ async function callAIx(body, signal) {
     r = await fetch('/api/chat', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-pass': localStorage.getItem('helper-pass') || '' }, body: JSON.stringify({ ...body, lang: getLang() }) });
   } catch (e) { if (e && e.name === 'AbortError') throw e; const err = new Error(tr("Немає зв’язку із сервером.")); err.code = 0; err.detail = String(e && e.message || e); throw err; }
   const d = await r.json().catch(() => ({}));
-  if (r.status === 401) { const err = new Error(tr("Введіть пароль у налаштуваннях (шестерня вгорі) і повторіть запит.")); err.code = 401; throw err; }
+  if (r.status === 401) { const err = new Error(tr("Потрібен пароль доступу до ШІ. Його вводять у Налаштуваннях.")); err.code = 401; throw err; }
   if (!d.text) {
     // сервер віддає людський текст у error, технічні подробиці — у detail (лише для консолі)
     if (d.detail) console.warn('[ШІ]', d.detail);
@@ -223,6 +229,10 @@ export default function Home() {
   const [items, setItems] = useState([]);
   const [cap, setCap] = useState([3, 2, 2, 2, 2, 2, 3]);
   const [start, setStart] = useState(17);
+  // «Мій день» (plan.js normDay): активні години, максимум навчання, перерва навколо подій, разові зміни дня
+  const [day, setDayS] = useState(() => normDay(null));
+  const setDay = v => setDayS(d => normDay(typeof v === 'function' ? v(d) : v));
+  const [newIds, setNewIds] = useState(() => new Set()); // щойно додані задачі: підсвітка рядка 2 с
   const [cards, setCards] = useState([]);
   const [notes, setNotes] = useState([]);
   const [tests, setTests] = useState([]);
@@ -300,7 +310,8 @@ export default function Home() {
   const [docMeta, setDocMeta] = useState([]); // легкі метадані документів (для банера, тесту із зошита)
   const [moreAll, setMoreAll] = useState(false); // «Ще на сьогодні» на вузьких екранах: перші 3 або всі
   const [mvId, setMvId] = useState(null); // «Перенести» відкрито для задачі id
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
+  const [migr, setMigr] = useState(false); // одноразовий рядок після міграції налаштувань
   const taRef = useRef(null);
   const stRef = useRef(null);
   const sheetPrev = useRef(null);
@@ -310,7 +321,10 @@ export default function Home() {
     try {
       const s = JSON.parse(localStorage.getItem(nsKey('helper-next')) || '{}');
       if (s.items) setItems(s.items); if (s.cap) setCap(s.cap); setChats(migrateChats(s)); if (s.chatCur) setChatCur(s.chatCur); if (s.aiLast) setLastMat(s.aiLast);
-      if (s.start) setStart(s.start); if (s.cards) setCards(s.cards); if (s.notes) setNotes(s.notes); if (s.tests) setTests(s.tests); { const sm = getSyncMeta(); setSy(x => ({ ...x, on: !!sm.on, last: sm.last || 0 })); } if (s.folders) setFolders(s.folders.map(f => ({ parent: '', ...f }))); if (s.ui) setUi({ ...UI0, ...s.ui });
+      if (s.start) setStart(s.start);
+      // міграція cap → studyMax, start → dayWin (один раз; старі поля лишаються для старих версій застосунку)
+      if (s.day) setDayS(normDay(s.day)); else { setDayS(migrateDay(s.cap, s.start)); if ((s.items || []).length) setMigr(true); }
+      if (s.cards) setCards(s.cards); if (s.notes) setNotes(s.notes); if (s.tests) setTests(s.tests); { const sm = getSyncMeta(); setSy(x => ({ ...x, on: !!sm.on, last: sm.last || 0 })); } if (s.folders) setFolders(s.folders.map(f => ({ parent: '', ...f }))); if (s.ui) setUi({ ...UI0, ...s.ui });
     } catch (e) {}
     try { const v = localStorage.getItem(PV_KEY); if (VIEWS.some(([k]) => k === v)) setPv(v); } catch (e) {}
     setBkm(getBkMeta());
@@ -340,7 +354,9 @@ export default function Home() {
   }, []);
   // вікно «Нова подія» зі слоту закрили (створено або скасовано) — призрак зникає
   useEffect(() => { if (!sheet) { setGhost(g => (g && g.st === 'opening' ? null : g)); slotNew.current = false; } }, [sheet]);
-  useEffect(() => { if (!toast || toast.hold) return; const tm = setTimeout(() => setToast(null), 8000); return () => clearTimeout(tm); }, [toast]);
+  useEffect(() => { if (!toast || toast.hold) return; const tm = setTimeout(() => setToast(null), toast.long ? 10000 : 5000); return () => clearTimeout(tm); }, [toast]);
+  // одноразово після міграції cap → studyMax: пояснення нової моделі з переходом у «Мій день»
+  useEffect(() => { if (ready && migr) { setMigr(false); setToast({ text: tr("План тепер рахує вільний час з ваших активних годин і подій. Перевірте «Мій день»."), long: true, act: { label: tr("Відкрити"), fn: () => { setSetSec('day'); setTab('set'); } } }); } }, [ready, migr]);
   // тост озвучується через постійну live-область (a11y #15); hold змінює об'єкт, але не текст — повторно не озвучуємо
   useEffect(() => { if (toast && toast.text) announce(toast.text + (toast.undo ? '. ' + tr("Можна скасувати") : '')); }, [toast && toast.text]);
   // ===== Шари .nv (редактор, сесія, тест, нотатка) — a11y #1–#4 =====
@@ -381,7 +397,7 @@ export default function Home() {
   }, []);
   // лінія «зараз» на шкалі дня: перемальовувати раз на хвилину
   useEffect(() => { const iv = setInterval(() => setTick(x => x + 1), 60000); return () => clearInterval(iv); }, []);
-  useEffect(() => { if (ready) { try { localStorage.setItem(nsKey('helper-next'), JSON.stringify({ items, cap, chats: chats.slice(0, 50), chatCur, aiLast: lastMat, start, cards, notes, tests, folders, ui })); } catch (e) {} } }, [items, cap, chats, chatCur, lastMat, start, cards, notes, tests, folders, ui, ready]);
+  useEffect(() => { if (ready) { try { localStorage.setItem(nsKey('helper-next'), JSON.stringify({ items, cap, chats: chats.slice(0, 50), chatCur, aiLast: lastMat, start, day, cards, notes, tests, folders, ui })); } catch (e) {} } }, [items, cap, chats, chatCur, lastMat, start, day, cards, notes, tests, folders, ui, ready]);
   useEffect(() => {
     if (!ready) return;
     const r = document.documentElement;
@@ -397,8 +413,9 @@ export default function Home() {
       if (p && typeof p.focus === 'function' && document.contains(p)) p.focus();
     };
   }, [sheet]);
-  const plan = useMemo(() => makePlan(items, cap), [items, cap]);
-  stRef.current = { items, cap, start, cards, notes, folders, tests, ui };
+  // план перераховується при кожній зміні та щохвилини (tick): незапочатковані блоки «їдуть» уперед із часом
+  const plan = useMemo(() => makePlan(items, day, new Date()), [items, day, tick]);
+  stRef.current = { items, cap, start, day, cards, notes, folders, tests, ui };
   const syncing = useRef(false);
   const switchAcc = id => { setActiveId(id); window.location.reload(); };
   const enterAcc = async () => {
@@ -410,7 +427,7 @@ export default function Home() {
   };
   const applySync = ns => {
     stRef.current = { ...stRef.current, ...ns };
-    setItems(ns.items); setNotes(ns.notes); setFolders(ns.folders); setCards(ns.cards); setTests(ns.tests); setCap(ns.cap); setStart(ns.start); setUi(ns.ui);
+    setItems(ns.items); setNotes(ns.notes); setFolders(ns.folders); setCards(ns.cards); setTests(ns.tests); setCap(ns.cap); setStart(ns.start); if (ns.day) setDayS(normDay(ns.day)); setUi(ns.ui);
   };
   const syncErr = e => (e.code === 401 ? tr("Невірний пароль") : e.code === 503 ? tr("Сервер синхронізації не налаштований. Див. інструкцію.") : (e.message || 'Error'));
   const runSync = async () => {
@@ -437,7 +454,7 @@ export default function Home() {
     const iv = setInterval(kick, 60000);
     return () => { clearTimeout(tm); clearInterval(iv); document.removeEventListener('visibilitychange', kick); window.removeEventListener('online', kick); window.removeEventListener('docs-changed', later); };
   }, [ready, sy.on]);
-  useEffect(() => { if (!ready || !sy.on) return; const tm = setTimeout(() => runSync(), 4000); return () => clearTimeout(tm); }, [items, notes, folders, cards, tests, cap, start, ui, ready, sy.on]);
+  useEffect(() => { if (!ready || !sy.on) return; const tm = setTimeout(() => runSync(), 4000); return () => clearTimeout(tm); }, [items, notes, folders, cards, tests, cap, start, day, ui, ready, sy.on]);
   useEffect(() => {
     if (nview == null || !ntext.trim()) return;
     setNotes(p => p.some(n => n.id === nview)
@@ -459,7 +476,7 @@ export default function Home() {
   const now = new Date();
   const today = ymd(now);
   const selDate = sel || today;
-  const applySt = st => { setItems(st.items); setCap(st.cap); setStart(st.start); setCards(st.cards); setNotes(st.notes); if (st.folders) setFolders(st.folders); };
+  const applySt = st => { setItems(st.items); setCap(st.cap); setStart(st.start); if (st.day) setDayS(normDay(st.day)); setCards(st.cards); setNotes(st.notes); if (st.folders) setFolders(st.folders); };
   const closeSheet = () => setSheet(null);
   const openNote = id => {
     if (id === 'new') { setNview(Date.now()); setNtext(''); setNfold(typeof fview === 'number' ? fview : ''); setFlow(true); }
@@ -472,7 +489,7 @@ export default function Home() {
   const openNew = (expanded = true, kind) => { sheetPrev.current = document.activeElement; setF({ ...EMPTY, ...(kind ? { kind } : null), due: selDate !== today ? selDate : '', folder: tab === 'folders' && typeof fview === 'number' ? fview : '' }); setMore(expanded !== false); setSheet('new'); };
   const setPlanView = v => { setPv(v); try { localStorage.setItem(PV_KEY, v); } catch (e) {} };
   const goTab = k => {
-    if (k === tab) { if (k === 'today') setSel(''); if (k === 'folders') setFview(null); if (k === 'cards') setDeckV(null); return; }
+    if (k === tab) { if (k === 'plan') setSel(''); if (k === 'folders') setFview(null); if (k === 'cards') setDeckV(null); return; }
     setTab(k);
   };
   const formOf = i => ({ kind: isExam(i) ? 'exam' : i.kind || 'task', t: i.t, area: i.area, h: String(i.h), due: i.due || '', time: i.time || '', pri: i.pri || 1, note: i.note || '', repeat: i.repeat || 'none', until: i.until || '', folder: i.folder || '' });
@@ -542,10 +559,11 @@ export default function Home() {
     const s0 = stRef.current;
     const next21days = Array.from({ length: 21 }, (_, k) => { const d = new Date(); d.setDate(d.getDate() + k); return ymd(d) + ' ' + DNF[d.getDay()]; });
     return {
-      today, weekday: DNF[now.getDay()], next21days, start: s0.start, capacityByWeekday: s0.cap,
+      today, weekday: DNF[now.getDay()], next21days, activeHoursByWeekday: normDay(s0.day).dayWin.map(w => w.s + '–' + w.e), studyMaxByWeekday: normDay(s0.day).studyMax,
       tasks: s0.items.filter(i => !isExam(i) && (isEv(i) || isRep(i) || !i.done) && !(isRep(i) && isDate(i.until) && i.until < today)).slice(-80).map(({ id, kind, t, area, h, due, time, repeat, pri, until }) => ({ id, kind: kind || 'task', t, area, h, due, time, repeat: repeat || 'none', ...(isRep({ repeat }) && isDate(until) ? { until } : {}), pri: pri || 1 })),
       // варіант B: години на навчання й справи по днях після віднімання подій (зайнятий час)
-      freeByDate: makePlan(s0.items, s0.cap).days.slice(0, 21).map(d => ({ date: d.date, hours: d.base, busyByEvents: d.busy, free: d.cap })),
+      // модель ємності: вільно у вікні дня (год), ліміт навчання й уже заплановане навчання (год)
+      freeByDate: makePlan(s0.items, s0.day, new Date()).days.slice(0, 21).map(d => ({ date: d.date, freeHours: r1(d.freeMin / 60), studyLimitHours: r1(d.limitMin / 60), studyPlannedHours: r1(d.studyMin / 60), load: d.load })),
       exams: s0.items.filter(i => isExam(i) && i.due >= today).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 10).map(i => {
         const fo = (s0.folders || []).find(x => x.id === i.folder);
         return { id: i.id, subject: i.t, date: i.due, time: i.time || '', daysLeft: daysTo(i.due, today), folder: fo ? fo.name : '', note: i.note || '' };
@@ -651,6 +669,14 @@ export default function Home() {
     setF({ ...EMPTY, kind: ev2 ? 'event' : 'task', t: a.t || '', area: a.area || 'study', h: String(a.h || ''), due: (ev2 ? a.date : a.due) || '', time: ev2 ? a.time || '' : '', repeat: a.repeat || 'none' });
     setPreview(null); setQa(''); setQaMsg(''); setMore(true); setSheet('new');
   };
+  // «Більше полів» зі швидкого додавання на «Сьогодні»: повна форма з розібраними полями
+  const openFromQuick = r => {
+    sheetPrev.current = document.activeElement;
+    if (!r) { openNew(true); return; }
+    setF({ ...EMPTY, kind: r.ev ? 'event' : 'task', t: r.t || '', area: r.area || 'study', h: String(r.h || ''), due: r.date || '', time: r.time || '', repeat: r.repeat || 'none', pri: r.pri || 1, folder: r.folder === '' || r.folder == null ? '' : r.folder });
+    setMore(true); setSheet('new');
+  };
+  const markNew = id => { setNewIds(x => new Set([...x, id])); setTimeout(() => setNewIds(x => { const n = new Set(x); n.delete(id); return n; }), 2000); };
   const confirmPreview = () => {
     const cur = stRef.current; const res = applyActions(preview.actions, cur);
     if (res.n) { setUndo(cur); applySt(res.st); }
@@ -897,12 +923,13 @@ export default function Home() {
   const nowMin = now.getHours() * 60 + now.getMinutes();
   // для сьогодні шкала містить поточну годину (з 6:00 до 24:00), щоб лінія «зараз» була видна; уночі шкала не розтягується
   // порожня шкала: робочі години 8:00–22:00 (події поза ними розширюють шкалу як і раніше)
-  const tlH0 = Math.max(0, Math.min(tlItems.length ? start : 8, ...(isToday && now.getHours() >= 6 ? [now.getHours()] : []), ...tlItems.map(b => Math.floor(b.s / 60))));
+  const dayWinS = Math.floor(Number(String(day.dayWin[selObj.getDay()].s).slice(0, 2)));
+  const tlH0 = Math.max(0, Math.min(dayWinS, ...(isToday && now.getHours() >= 6 ? [now.getHours()] : []), ...tlItems.map(b => Math.floor(b.s / 60))));
   const tlH1 = Math.min(24, Math.max(22, tlH0 + 1, ...(isToday ? [now.getHours() + 1] : []), ...tlItems.map(b => Math.ceil(b.e / 60))));
   const showNow = isToday && nowMin >= tlH0 * 60 && nowMin <= tlH1 * 60;
   const hhPos = m => 'calc(var(--hh) * ' + ((m - tlH0 * 60) / 60).toFixed(4) + ')';
   const moreList = [
-    ...(dayPlan ? dayPlan.blocks : []).filter(b => !timedIds.has(b.id)).map(b => { const it = items.find(x => x.id === b.id) || {}; return { id: b.id, t: b.t, h: b.h, area: b.area, rep: !!b.rep, repeat: it.repeat, done: !!b.done, pri: it.pri || 1, due: it.due || '' }; }),
+    ...Object.values((dayPlan ? dayPlan.blocks : []).filter(b => !timedIds.has(b.id) && !b.fixed).reduce((m, b) => { m[b.id] = m[b.id] ? { ...m[b.id], h: m[b.id].h + b.h } : { ...b }; return m; }, {})).map(b => { const it = items.find(x => x.id === b.id) || {}; return { id: b.id, t: b.t, h: b.h, area: b.area, rep: !!b.rep, repeat: it.repeat, done: !!b.done, pri: it.pri || 1, due: it.due || '' }; }),
     ...oneOff.filter(i => i.done && i.doneAt === selDate && !timedIds.has(i.id)).map(i => ({ id: i.id, t: i.t, h: i.h, area: i.area, rep: false, done: true, pri: i.pri || 1, due: i.due || '' }))
   ];
   const moreH = moreList.filter(x => !x.done).reduce((s, x) => s + (Number(x.h) || 0), 0);
@@ -914,7 +941,7 @@ export default function Home() {
   const dayExNT = exOn(selDate).filter(e => !isTime(e.time)); // іспити без часу — картка над шкалою
   const dayEmpty = !tlItems.length && !moreList.length && !dayExNT.length && !(isToday && (overdue.length || lateList.length));
   // варіант B: ємність дня мінус зайнятий подіями час
-  const dayFree = dayPlan ? { base: dayPlan.base, busy: dayPlan.busy, free: dayPlan.cap } : null;
+  
   const MORE_N = 3; // на телефоні й iPad-портреті «Ще на сьогодні» згорнуто до 3 рядків
   const moreClip = !moreAll && moreList.length > MORE_N + 1;
   const moreMeta = x => [r1(Number(x.h) || 0) + tr(" год"), x.pri === 2 ? tr("важлива") : '', x.rep && x.repeat ? tr(REPS[x.repeat]) : '', !x.rep && x.due && x.due !== selDate ? tr("до ") + dm(x.due) : ''].filter(Boolean).join(' · ');
@@ -1019,7 +1046,7 @@ export default function Home() {
   // список скорочень за групами; у шпаргалці група поточного розділу (План) — першою
   const kbList = sheetMode => {
     const edOpen = sheetMode && typeof document !== 'undefined' && !!document.querySelector('.nv.ed');
-    const first = !sheetMode ? [] : edOpen ? ['ed', 'lasso'] : rev ? ['learn'] : tab === 'today' ? ['plan'] : tab === 'cards' ? ['learn'] : [];
+    const first = !sheetMode ? [] : edOpen ? ['ed', 'lasso'] : rev ? ['learn'] : tab === 'plan' ? ['plan'] : tab === 'cards' ? ['learn'] : [];
     const gs = [...first.map(k => SC_GROUPS.find(g => g[0] === k)).filter(Boolean), ...SC_GROUPS.filter(g => !first.includes(g[0]))];
     return <div className={'kbl' + (sheetMode ? ' two' : '')}>{gs.map(([g, n]) => <section key={g} className="kbg" aria-labelledby={'kbg-' + g + (sheetMode ? 's' : '')}>
       <h3 className="kbg-t" id={'kbg-' + g + (sheetMode ? 's' : '')}>{tr(n)}</h3>
@@ -1051,13 +1078,14 @@ export default function Home() {
       case 'settings': run(() => setTab('set')); return;
       case 'search': run(() => { if (tab !== 'folders') setTab('folders'); setTimeout(() => window.dispatchEvent(new CustomEvent('helper-cmd', { detail: 'search' })), tab !== 'folders' ? 120 : 0); }); return;
       case 'new':
-        if (tab === 'today') run(newEventNow);
+        if (tab === 'plan') run(newEventNow);
+        else if (tab === 'today') run(() => { const el = document.getElementById('qa-today'); if (el) el.focus(); });
         else if (tab === 'folders') run(() => window.dispatchEvent(new CustomEvent('helper-cmd', { detail: 'new' })));
         else if (tab === 'cards') run(() => { if (deckV && !deckV.isNew) { const el = document.getElementById('dk-q'); if (el) el.focus(); } else newDeck(); });
         return;
-      case 'prev': case 'next': if (tab !== 'today' || pv === 'all') return;
+      case 'prev': case 'next': if (tab !== 'plan' || pv === 'all') return;
         run(() => { const n = sc.id === 'next' ? 1 : -1; if (pv === 'month') setCalM(cm + n); else shiftDay(n); }); return;
-      case 'today': if (tab !== 'today' || pv === 'all') return; run(() => { setSel(''); setCalM(null); }); return;
+      case 'today': if (tab !== 'plan' || pv === 'all') return; run(() => { setSel(''); setCalM(null); }); return;
       default:
     }
   };
@@ -1136,7 +1164,7 @@ export default function Home() {
       <div className={'it' + (i.done ? ' done' : '')}>
         <Ck label={i.t} checked={!!i.done} onChange={() => tog(i.id, today)} />
         <button className="b lr-b" onClick={() => openEdit(i)}><span className="t">{i.t}</span>
-          <span className="meta">{left != null ? <span>{tr("бракує")} ≈ {r1(left)} {tr(" год")}</span> : <span>{i.h} {tr(" год")}</span>}{i.due && <span className={i.due < today ? 'late' : ''}>{tr("до ")}{dm(i.due)}</span>}</span></button>
+          <span className="meta">{left != null ? <span>{tr("бракує")} ≈ {fmtDur(left * 60)}</span> : <span>{i.h} {tr(" год")}</span>}{i.due && <span className={i.due < today ? 'late' : ''}>{tr("до ")}{dm(i.due)}</span>}</span></button>
         <button className="btn2 sm lr-mv" aria-expanded={!!op} aria-controls={pid} onClick={() => setMvId(op ? null : { id: i.id, d: '' })}>{tr("Перенести")}</button>
       </div>
       {op && <div className="mvp" id={pid} role="group" aria-label={tr("Перенести") + ' «' + i.t + '»'}>
@@ -1149,7 +1177,7 @@ export default function Home() {
   };
 
   // ===== резервна копія =====
-  const bkState = () => ({ items, cap, start, cards, notes, tests, folders, chats: chats.slice(0, 50), chatCur, aiLast: lastMat, ui });
+  const bkState = () => ({ items, cap, start, day, cards, notes, tests, folders, chats: chats.slice(0, 50), chatCur, aiLast: lastMat, ui });
   const saveBackup = async () => {
     if (bkBusy) return;
     setBkBusy(true);
@@ -1179,7 +1207,7 @@ export default function Home() {
       const cur = { ...bkState(), chats };
       const { state: ns, added } = await applyBackup(bk.info.data, mode, cur);
       setItems(ns.items); setCards(ns.cards); setNotes(ns.notes); setTests(ns.tests); setFolders((ns.folders || []).map(f => ({ parent: '', ...f }))); setChats(ns.chats);
-      if (mode === 'replace') { if (Array.isArray(ns.cap)) setCap(ns.cap); if (ns.start != null) setStart(ns.start); setChatCur(ns.chatCur || null); setLastMat(ns.aiLast || null); if (ns.ui) setUi({ ...UI0, ...ns.ui }); }
+      if (mode === 'replace') { if (Array.isArray(ns.cap)) setCap(ns.cap); if (ns.start != null) setStart(ns.start); setDayS(ns.day ? normDay(ns.day) : migrateDay(ns.cap, ns.start)); setChatCur(ns.chatCur || null); setLastMat(ns.aiLast || null); if (ns.ui) setUi({ ...UI0, ...ns.ui }); }
       setUndo(null); setDocUndo([]);
       setBk({ step: 'done', mode, added });
     } catch (e) { console.error('[restore]', e); setBk({ step: 'error', msg: tr("Не вдалося відновити дані. Частину даних могло бути змінено — перевірте їх.") }); }
@@ -1192,43 +1220,32 @@ export default function Home() {
   const bkWhen = bkm.last ? new Date(bkm.last).toLocaleString(loc(), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 
   const syncCls = sy.state === 'error' ? ' err' : sy.on ? ' ok' : '';
+  void syncCls;
+  // копії не було > 14 днів (або ніколи) і синхронізація вимкнена — крапка на аватарі замість банера на «Сьогодні» (структура §2.1)
+  const bkStale = !sy.on && hasData && (!bkm.last || nowTs - bkm.last > 14 * 864e5);
+  const meDot = sy.state === 'error' ? 'err' : bkStale ? 'bk' : '';
   const syncTxt = sy.state === 'error' ? tr("Помилка синхронізації") : sy.on ? tr("Синхронізацію ввімкнено") : tr("Синхронізацію вимкнено");
   const acc = activeAccount();
   const meLetter = (acc && acc.name ? String(acc.name).trim().charAt(0).toUpperCase() : '') || tr("Я");
 
   return (
     <div className={'wrap' + (tab === 'ai' ? ' t-ai' : '')}>
-      <button className={'me' + syncCls + (tab === 'set' ? ' cur' : '')} onClick={() => setTab('set')} aria-label={tr("Налаштування") + '. ' + syncTxt} title={tr("Налаштування") + ' · ' + syncTxt} aria-current={tab === 'set' ? 'page' : undefined}>{meLetter}<i aria-hidden="true" /></button>
+      <button className={'me' + (meDot ? ' has-dot' : '') + (tab === 'set' ? ' cur' : '')} onClick={() => { if (meDot === 'bk') setSetSec('data'); setTab('set'); }} aria-label={meDot === 'err' ? tr("Налаштування: помилка синхронізації") : meDot === 'bk' ? tr("Налаштування: давно не було копії") : tr("Налаштування") + '. ' + syncTxt} title={tr("Налаштування") + ' · ' + syncTxt} aria-current={tab === 'set' ? 'page' : undefined}>{meLetter}{meDot && <i aria-hidden="true" />}</button>
 
       {/* .region — область контенту між рейкою і панеллю Помічника: контейнер @container region (ipad-layout-spec 1.2, 3).
           Усе position:fixed (аркуші, шари .nv, FAB, тост, рейка) — поза нею. */}
       <div className="region" ref={regRef}><div className="reg-in">
-      {tab === 'today' && <>
+      {tab === 'today' && <Today items={items} setItems={setItems} plan={plan} cfg={day} setDay={setDay} now={now} folders={folders} wide={win !== 'c'}
+        revN={revQ.list.length} exams={exams} exWhen={exWhen} onEdit={openEdit} onExam={id => setExV(id)} onReview={() => startRev(null)}
+        onSettings={() => { setSetSec('day'); setTab('set'); }} onFull={openFromQuick} setToast={setToast} newIds={newIds} markNew={markNew} />}
+      {tab === 'plan' && <>
         {planHead}
-        {nextExam && <button className={'exb' + (daysTo(nextExam.due, today) <= 7 ? ' soon' : '')} onClick={() => setExV(nextExam.id)}>
-          <span className="exb-i" aria-hidden="true"><Icon n="flag" s={18} /></span>
-          <span className="exb-t">{tr("Іспит")}: <b>{nextExam.t}</b> · {exWhen(nextExam)}</span>
-          <span className="exb-a">{tr("Деталі")}<Icon n="chevR" s={16} /></span>
-        </button>}
         {quickInput('qa-main', false)}
         {!sheet && (qaMsg || preview) && <div className="wide-only">{qaMsg && <div className="sub qmsg" role="status">{qaMsg}</div>}{previewCard(false)}</div>}
-        {showBk && <section className="bkb" aria-labelledby="bkb-t">
-          <div className="bkb-b"><h2 className="bkb-t" id="bkb-t">{tr("Дані зберігаються лише на цьому пристрої")}</h2>
-            <p className="bkb-s">{bkm.last ? tr("Остання копія") + ': ' + bkWhen + '. ' : ''}{tr("Збережіть резервну копію — з цього файлу можна все відновити.")}</p></div>
-          <div className="bkb-a"><button className="btn-a sm" onClick={saveBackup} disabled={bkBusy}>{bkBusy ? tr("Зберігаю…") : tr("Зберегти копію")}</button><button className="btn2 sm" onClick={bkLater}>{tr("Пізніше")}</button></div>
-        </section>}
 
         {pv === 'day' && <>
           {dayTotal > 0 && <p className="sum wide-only">{tr("Виконано")} {dayDone}{tr(" з ")}{dayTotal}{moreH > 0 ? ' · ' + tr("ще ≈") + ' ' + r1(moreH) + tr(" год") : ''}</p>}
-          {dayFree && selDate >= today && (dayFree.base > 0 || dayFree.busy > 0) && <p className="capl">
-            <span>{tr("Вільно для навчання")}: <b>≈ {r1(dayFree.free)} {tr(" год")}</b></span>
-            {dayFree.busy > 0 && <span className="capl-s">{r1(dayFree.base)} {tr(" год")} {tr("мінус події")} {r1(dayFree.busy)} {tr(" год")}</span>}
-          </p>}
-          {isToday && revQ.list.length > 0 && <button className="rvb" onClick={() => startRev(null)}>
-            <span className="rvb-i" aria-hidden="true"><Icon n="cards" s={18} /></span>
-            <span className="rvb-t">{tr("Повторити")} <b>{revQ.list.length} {plural(revQ.list.length, "картку", "картки", "карток")}</b></span>
-            <span className="rvb-a">{tr("Почати")}<Icon n="chevR" s={16} /></span>
-          </button>}
+          {dayPlan && <p className="capl"><span className="num">{tf("вільно {dur}", { dur: fmtDur(dayPlan.freeMin) })}{dayPlan.limitMin > 0 ? ' · ' + tf("навчання {x} з {y}", { x: fmtDur(dayPlan.studyMin), y: fmtDur(dayPlan.limitMin) }) : ' · ' + tr("Вихідний")}</span></p>}
           {dayExNT.map(exRow)}
           {(() => {
             const side = moreList.length > 0 || (isToday && overdue.length > 0) || lateList.length > 0;
@@ -1244,7 +1261,7 @@ export default function Home() {
                   {moreList.length > MORE_N + 1 && <button className="lnk mall" aria-expanded={!moreClip} aria-controls="more-list" onClick={() => setMoreAll(!moreAll)}>{moreClip ? tr("Показати всі") + ' (' + moreList.length + ')' : tr("Згорнути")}</button>}
                 </section>}
                 {isToday && overdue.length > 0 && <section className="card warn" aria-labelledby="ovd-t"><h2 className="sec" id="ovd-t">{tr("Прострочено")}</h2>{overdue.map(i => lateRow(i, null))}</section>}
-                {lateList.length > 0 && <section className="card amber" aria-labelledby="late-t"><h2 className="sec" id="late-t">{tr("Не вміщується в план")}</h2>
+                {lateList.length > 0 && <section className="card amber" aria-labelledby="late-t"><h2 className="sec" id="late-t">{tr("Бракує часу")}</h2>
                   <p className="hint late-h">{tr("Годин до терміну не вистачає. Перенесіть термін або позначте виконаним.")}</p>
                   {lateList.map(l => lateRow(l.it, l.left))}</section>}
               </div>}
@@ -1534,15 +1551,22 @@ export default function Home() {
             <input id="bk-file" type="file" accept="application/json,.json" className="hidefile" tabIndex={-1} aria-hidden="true" onChange={e => { pickBackup(e.target.files && e.target.files[0]); e.target.value = ''; }} /></div>
         </section>;
         const cTheme = <div className="card"><div className="sec">{tr("Тема")}</div><div className="seg" role="group" aria-label={tr("Тема")}>{[['dark', tr("Темна")], ['light', tr("Світла")], ['auto', tr("Авто")]].map(([k, n]) => <button key={k} className={ui.theme === k ? 'on' : ''} aria-pressed={ui.theme === k} onClick={() => setUi({ ...ui, theme: k })}>{n}</button>)}</div></div>;
-        /* варіант B: налаштування говорять про навчання; події з часом віднімаються від цих годин (plan.js) */
-        const cStart = <div className="card"><label className="sec" htmlFor="set-start">{tr("О котрій зазвичай починаєте навчання")}</label>
-          <input id="set-start" type="number" min="0" max="23" value={start} aria-describedby="set-start-h" onChange={e => setStart(Math.min(23, Math.max(0, parseInt(e.target.value) || 0)))} />
-          <p className="hint" id="set-start-h" style={{ marginTop: 8 }}>{tr("Година від 0 до 23. З неї План розставляє задачі на шкалі дня.")}</p></div>;
-        const cCap = <div className="card"><h2 className="sec" id="set-cap">{tr("Годин на навчання й справи на день")}</h2>
-          <p className="hint" id="set-cap-h" style={{ margin: '0 0 6px' }}>{tr("Події з часом віднімаються від цих годин автоматично.")}</p>
-          <div role="group" aria-labelledby="set-cap" aria-describedby="set-cap-h">
-          {[1, 2, 3, 4, 5, 6, 0].map(i => <div className="row" style={{ alignItems: 'center' }} key={i}><label htmlFor={'cap-' + i} style={{ width: 36 }}>{tr(DN[i])}</label>
-            <input id={'cap-' + i} type="number" min="0" max="16" step="0.5" value={cap[i]} onChange={e => setCap(cap.map((c, j) => j === i ? Math.max(0, parseFloat(e.target.value) || 0) : c))} /></div>)}</div></div>;
+        /* «Мій день» (модель ємності, capacity-model §3.2): активні години, максимум навчання, перерва навколо подій.
+           Повний екран «Мій день» з прев'ю й «На всі будні» — етап 2; тут — мінімальне редагування тих самих полів. */
+        const setWin = (i, k, v) => { if (/^d{2}:d{2}$/.test(v)) setDay(d => ({ ...d, dayWin: d.dayWin.map((w, j) => (j === i ? { ...w, [k]: v } : w)) })); };
+        const setMax = (i, v) => setDay(d => ({ ...d, studyMax: d.studyMax.map((m, j) => (j === i ? Math.min(16, Math.max(0, Math.round((parseFloat(v) || 0) * 2) / 2)) : m)) }));
+        const cDay = <div className="card dayc"><h2 className="sec" id="set-day">{tr("Мій день")}</h2>
+          <p className="hint" style={{ margin: '0 0 10px' }}>{tr("Звідси План знає, коли у вас вільно і скільки навчання ставити на день.")}</p>
+          <div className="dayc-h" aria-hidden="true"><span /><span>{tr("Від")}</span><span>{tr("До")}</span><span>{tr("Максимум навчання")}</span></div>
+          <div role="group" aria-labelledby="set-day">
+          {[1, 2, 3, 4, 5, 6, 0].map(i => <div className="dayc-r" key={i}><span className="dayc-d">{tr(DN[i])}</span>
+            <input type="time" aria-label={tr(DN[i]) + ': ' + tr("Активні години") + ', ' + tr("Від")} value={day.dayWin[i].s} onChange={e => setWin(i, 's', e.target.value)} />
+            <input type="time" aria-label={tr(DN[i]) + ': ' + tr("Активні години") + ', ' + tr("До")} value={day.dayWin[i].e} onChange={e => setWin(i, 'e', e.target.value)} />
+            <span className="fsuf"><input type="number" min="0" max="16" step="0.5" aria-label={tr(DN[i]) + ': ' + tr("Максимум навчання")} value={day.studyMax[i]} onChange={e => setMax(i, e.target.value)} /><span>{tr(" год").trim()}</span></span></div>)}</div>
+          <p className="hint" style={{ marginTop: 8 }}>{tr("Лише в цей час План ставить задачі.")} {tr("Самостійне навчання поверх пар. Більше План не поставить. 0 — вихідний від навчання.")}</p>
+          <label className="sec" htmlFor="set-buf" style={{ display: 'block', marginTop: 14 }}>{tr("Перерва навколо подій")}</label>
+          <select id="set-buf" value={day.buffer} aria-describedby="set-buf-h" onChange={e => setDay(d => ({ ...d, buffer: Number(e.target.value) }))}>{[0, 10, 15, 30].map(v => <option key={v} value={v}>{v ? v + ' ' + tr("хв") : tr("Без перерви")}</option>)}</select>
+          <p className="hint" id="set-buf-h" style={{ marginTop: 8 }}>{tr("Час на дорогу й відпочинок до і після кожної події. Задачі сюди не ставляться.")}</p></div>;
         const cNew = <div className="card"><label className="sec" htmlFor="set-new">{tr("Нових карток на день")}</label>
           <input id="set-new" type="number" min="0" max="200" step="1" value={newLim} aria-describedby="set-new-h" onChange={e => setUi({ ...ui, newPerDay: Math.min(200, Math.max(0, parseInt(e.target.value, 10) || 0)) })} />
           <p className="hint" id="set-new-h" style={{ marginTop: 8 }}>{tr("Скільки нових карток додавати до щоденного повторення. Картки, які вже вчите, показуються завжди, коли настає їхній час.")}</p></div>;
@@ -1558,16 +1582,17 @@ export default function Home() {
         const back = <button className="btn alt" onClick={() => setTab('today')}>{tr("Назад")}</button>;
         const head = <div className="top"><h1>{tr("Налаштування")}</h1>{aiBtn}</div>;
         // телефон і клас s: як було (картки підряд, «Назад»)
-        if (win === 'c') return <>{head}{cLang}{cAcc}{cSync}{cData}{cTheme}{cStart}{cCap}{cNew}{cPass}{back}</>;
-        if (rc === 's') return <>{head}{cLang}{cAcc}{cSync}{cData}{cTheme}{cStart}{cCap}{cNew}{cPass}<h2 className="sec kbc-h">{tr("Клавіатурні скорочення")}</h2>{cKeys}{back}</>;
+        if (win === 'c') return <>{head}{cDay}{cLang}{cAcc}{cSync}{cData}{cTheme}{cNew}{cPass}{back}</>;
+        if (rc === 's') return <>{head}{cDay}{cLang}{cAcc}{cSync}{cData}{cTheme}{cNew}{cPass}<h2 className="sec kbc-h">{tr("Клавіатурні скорочення")}</h2>{cKeys}{back}</>;
         // iPad: розділи (ipad-layout-spec 9, I7). m — одна колонка 640 з розділами підряд; l/xl — список розділів + деталі ≤560
         const passSet = (() => { try { return !!localStorage.getItem('helper-pass'); } catch (e) { return false; } })();
         const SECS = [
+          ['day', tr("Мій день"), 'today', day.dayWin[1].s + '–' + day.dayWin[1].e, tr("Звідси План знає, коли у вас вільно і скільки навчання ставити на день."), cDay],
           ['gen', tr("Загальні"), 'set', (ui.lang === 'de' ? 'Deutsch' : 'Українська'), tr("Мова інтерфейсу й тема."), <>{cLang}{cTheme}</>],
           ['acc', tr("Акаунт"), 'user', activeAccount() ? activeAccount().name : tr("Локальний"), tr("Один акаунт на кількох пристроях."), cAcc],
           ['sync', tr("Синхронізація"), 'sync', sy.on ? tr("Увімкнено") : tr("Вимкнено"), tr("Обмін даними між пристроями цього акаунта."), cSync],
           ['data', tr("Дані"), 'data', bkm.last ? new Date(bkm.last).toLocaleDateString(loc(), { day: 'numeric', month: 'short' }) : '', tr("Резервна копія у файл і відновлення з неї."), cData],
-          ['learn', tr("Навчання"), 'cards', '', tr("Початок навчання, години на день і нові картки."), <>{cStart}{cCap}{cNew}</>],
+          ['learn', tr("Навчання"), 'study', '', tr("Скільки нових карток додавати щодня."), cNew],
           ['ai', tr("Доступ до ШІ"), 'key', passSet ? tr("Пароль задано") : '', tr("Пароль для Помічника й синхронізації."), cPass],
           ['keys', tr("Клавіатурні скорочення"), 'kbd', '⌘/', tr("Для Magic Keyboard або іншої клавіатури. Замість ⌘ працює Ctrl."), cKeys]
         ];
@@ -1588,7 +1613,7 @@ export default function Home() {
 
       {/* один «+» на екран: План — FAB лише на телефоні (на iPad — рядок швидкого вводу); Матеріали — нова папка */}
       {/* один «+» на екран: План — FAB лише на телефоні (на iPad — рядок швидкого вводу); Матеріали — FAB/«Створити» всередині Materials */}
-      {tab === 'today' && <button className="fab phone-only" onClick={() => openNew(false)} aria-label={tr("Додати задачу або подію")} title={tr("Додати задачу або подію")}><Icon n="plus" s={26} /></button>}
+      {tab === 'plan' && <button className="fab phone-only" onClick={() => openNew(false)} aria-label={tr("Додати задачу або подію")} title={tr("Додати задачу або подію")}><Icon n="plus" s={26} /></button>}
 
       {sheet && win !== 'c' && (() => {
         const ttl = sheet === 'new' ? (!more ? tr("Новий запис") : exm ? tr("Новий іспит") : ev ? tr("Нова подія") : tr("Нова задача")) : (exm ? tr("Змінити іспит") : ev ? tr("Змінити подію") : tr("Змінити задачу"));
@@ -1892,10 +1917,18 @@ export default function Home() {
         {kbList(true)}</div></div>}
       {toast && <div className="toast" onMouseEnter={() => setToast(t => t && { ...t, hold: true })} onMouseLeave={() => setToast(t => t && { ...t, hold: false })} onFocus={() => setToast(t => t && { ...t, hold: true })} onBlur={() => setToast(t => t && { ...t, hold: false })}>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7" /></svg>
-        <span>{toast.text}</span>{toast.undo && <button className="a-tl" onClick={() => { toast.undo(); setToast({ text: tr("Скасовано") }); const t = lastOut.current; if (t && document.contains(t)) t.focus(); }}>{tr("@undo:Скасувати")}</button>}</div>}
+        <span>{toast.text}</span>{toast.undo && <button className="a-tl" onClick={() => { toast.undo(); setToast({ text: tr("@undo:Скасовано") }); const t = lastOut.current; if (t && document.contains(t)) t.focus(); }}>{tr("@undo:Скасувати")}</button>}
+        {toast.act && <button className="a-tl" onClick={() => { const f = toast.act.fn; setToast(null); f(); }}>{toast.act.label}</button>}</div>}
 
       {win !== 'c' && tab !== 'ai' && <AiPanel open={aiOpen} mode={win === 'm' ? 'over' : 'dock'} large={win === 'l'} onClose={() => setAiOpen(false)}>{assistant(true)}</AiPanel>}
-      <nav className="nav" aria-label={tr("Розділи")}>{TABS.map(([k, n, ic]) => <button key={k} onClick={() => goTab(k)} aria-current={k === tab ? 'page' : undefined}><Icon n={ic} s={24} /><span className="lbl">{tr(n)}</span></button>)}</nav>
+      {/* iPad: рейка 80 — 4 розділи, внизу «Помічник» (перемикає панель) і аватар; телефон: таб-бар 5 пунктів (вибраний — інверсія чорнила) */}
+      <nav className="nav" aria-label={tr("Розділи")}>{TABS.map(([k, n, ic]) => {
+        const rail = win !== 'c' && k === 'ai';
+        const cur = rail ? aiOpen : k === tab;
+        const bdg = k === 'cards' && revQ.list.length > 0 ? revQ.list.length : 0;
+        return <button key={k} className={rail ? 'nav-ai' : undefined} onClick={() => (rail ? setAiOpen(!aiOpen) : goTab(k))} aria-current={!rail && cur ? 'page' : undefined} aria-pressed={rail ? aiOpen : undefined}
+          aria-label={bdg ? tr(n) + ', ' + bdg + ' ' + plural(bdg, "картка", "картки", "карток") + ' ' + tr("до повторення") : undefined}>
+          <span className="nav-ic"><Icon n={ic} s={24} />{bdg > 0 && <span className="bdg num" aria-hidden="true">{bdg > 99 ? '99+' : bdg}</span>}</span><span className="lbl">{tr(n)}</span></button>; })}</nav>
     </div>
   );
 }
