@@ -10,6 +10,7 @@ import Assistant, { migrateChats, AiPanel } from './assistant';
 import { occurs, makePlan, isEv, isRep, isExam, openTasks, dayCount, normDay, migrateDay, examHasWord, examName } from './plan';
 import Today, { fmtDur, QuickAdd } from './today';
 import { WeekView, MonthView, weekStart, addD as addDay } from './planviews';
+import { parseICS, expandICS, mergeICS } from './ics';
 import { localParse } from './qparse';
 import { buildBackup, downloadBlob, backupName, inspectBackup, applyBackup, getBkMeta, setBkMeta } from './backup';
 import { SC, SC_GROUPS, scFind, inField, composing, oneKeysOn, setOneKeys, keyLabel, announce } from './shortcuts';
@@ -259,7 +260,14 @@ export default function Home() {
   const [allSel, setAllSel] = useState(null); // «Усі» на iPad: вибраний запис і його форма
   const [af, setAfS] = useState(null);
   const [setSec, setSetSec] = useState('day');
-  const [pf, setPf] = useState(null); // форма «Нова пара» (Налаштування → Розклад пар) // Налаштування на iPad: поточний розділ
+  const [pf, setPf] = useState(null);
+  // підписка на розклад за посиланням (iCal): { url, last, n, err, errAt } — ЛИШЕ на цьому пристрої (особисте посилання з токеном):
+  // не в синхронізації (sync-core) і не в резервній копії (backup.js) — ключ окремий від helper-next
+  const [ics, setIcsS] = useState({});
+  const [icsBusy, setIcsBusy] = useState(false);
+  const [icsDraft, setIcsDraft] = useState('');
+  const [icsOff, setIcsOff] = useState(false); // підтвердження «Відключити»
+  const [icsV, setIcsV] = useState(null); // імпортована подія, відкрита в деталі (id) // форма «Нова пара» (Налаштування → Розклад пар) // Налаштування на iPad: поточний розділ
   // клавіатура (ipad-interactions 5): шпаргалка ⌘/, вимикач однолітерних скорочень; keyRef — обробник з актуальним станом
   const [kbOpen, setKbOpen] = useState(false);
   const [oneKeys, setOneKeysS] = useState(true);
@@ -332,6 +340,7 @@ export default function Home() {
     // вид Плану запам'ятовується; перший запуск: iPad альбом → Тиждень, телефон і портрет → День (структура §3.1, гіпотеза H2)
     try { const v = localStorage.getItem(PV_KEY); if (VIEWS.some(([k]) => k === v)) setPv(v); else setPv(window.innerWidth >= 1024 && window.innerWidth > window.innerHeight ? 'week' : 'day'); } catch (e) {}
     setBkm(getBkMeta());
+    try { setIcsS(JSON.parse(localStorage.getItem(nsKey('helper-ics')) || '{}') || {}); } catch (e) {}
     setReady(true);
   }, []);
   // метадані документів: для банера «дані лише на цьому пристрої» і вибору зошита в «Новий тест»
@@ -419,6 +428,8 @@ export default function Home() {
   }, [sheet]);
   // план перераховується при кожній зміні та щохвилини (tick): незапочатковані блоки «їдуть» уперед із часом
   const plan = useMemo(() => makePlan(items, day, new Date()), [items, day, tick]);
+  const icsRef = useRef(null);
+  useEffect(() => { if (ready && ics.url && (!ics.last || Date.now() - ics.last > 6 * 3600e3) && icsRef.current) icsRef.current(ics.url, true); }, [ready]);
   stRef.current = { items, cap, start, day, cards, notes, folders, tests, ui };
   const syncing = useRef(false);
   const switchAcc = id => { setActiveId(id); window.location.reload(); };
@@ -482,6 +493,49 @@ export default function Home() {
   const selDate = sel || today;
   const applySt = st => { setItems(st.items); setCap(st.cap); setStart(st.start); if (st.day) setDayS(normDay(st.day)); setCards(st.cards); setNotes(st.notes); if (st.folders) setFolders(st.folders); };
   const closeSheet = () => setSheet(null);
+  // ===== Підписка на розклад (iCal) =====
+  const saveIcs = v => { setIcsS(v); try { if (v && v.url) localStorage.setItem(nsKey('helper-ics'), JSON.stringify(v)); else localStorage.removeItem(nsKey('helper-ics')); } catch (e) {} };
+  const icsNorm = raw => { let u = String(raw || '').trim(); if (/^webcals?:\/\//i.test(u)) u = 'https://' + u.replace(/^webcals?:\/\//i, ''); try { const x = new URL(u); return x.protocol === 'https:' ? x.toString() : null; } catch (e) { return null; } };
+  const icsRefresh = async (url, silent) => {
+    if (!url || icsBusy) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) { if (!silent) saveIcs({ ...ics, url, err: 'offline', errAt: Date.now() }); return false; }
+    setIcsBusy(true);
+    try {
+      const r = await fetch('/api/ics', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-pass': localStorage.getItem('helper-pass') || '' }, body: JSON.stringify({ url }) });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); const e = new Error(j.error || 'net'); e.code = j.error || (r.status === 401 ? 'pass' : 'net'); throw e; }
+      const from = new Date(); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - 7);
+      const to = new Date(from); to.setDate(to.getDate() + 128); // −7 … +120 днів
+      const inst = expandICS(parseICS(await r.text()), from, to);
+      const last = new Date(to); last.setDate(last.getDate() - 1);
+      setItems(its => mergeICS(its, inst, ymd(from), ymd(last)).items);
+      saveIcs({ url, last: Date.now(), n: inst.length, err: '' });
+      setIcsBusy(false); return true;
+    } catch (e) {
+      const code = e && e.code ? e.code : e && e.message === 'not-ics' ? 'notics' : 'net';
+      if (ics.url === url || ics.url) saveIcs({ ...ics, url: ics.url || '', err: code, errAt: Date.now() }); else setIcsS(x => ({ ...x, err: code, errAt: Date.now() }));
+      setIcsBusy(false); return false;
+    }
+  };
+  icsRef.current = icsRefresh;
+  const icsConnect = async () => {
+    const u = icsNorm(icsDraft);
+    if (!u) { setIcsS(x => ({ ...x, err: /^http:\/\//i.test(icsDraft.trim()) ? 'https' : 'url', errAt: Date.now() })); return; }
+    const prev = ics;
+    setIcsS({ url: '', err: '' });
+    // невдале підключення посилання не зберігає (лише показує помилку)
+    const ok = await icsRefresh(u, false);
+    if (ok) { setIcsDraft(''); setToast({ text: tr("Розклад підключено") }); } else if (prev.url) saveIcs({ ...prev });
+  };
+  const icsDisconnect = () => {
+    const prevItems = items, prevIcs = ics;
+    setItems(items.filter(i => i.src !== 'ical')); saveIcs({}); setIcsOff(false);
+    setToast({ text: tr("Підписку відключено, події з розкладу видалено"), undo: () => { setItems(prevItems); saveIcs(prevIcs); } });
+  };
+  const icsMask = u => { try { const x = new URL(u); return x.host + '/…' + (x.pathname + x.search).slice(-4).replace(/./g, '•'); } catch (e) { return '••••'; } };
+  const ICS_ERR = { https: "Потрібне посилання, що починається з https:// або webcal://.", url: "Це не схоже на посилання. Скопіюйте його повністю.", private: "Таке посилання не підтримується: календар має бути доступний з інтернету.", port: "Таке посилання не підтримується: календар має бути доступний з інтернету.",
+    dns: "Сервер календаря не знайдено. Перевірте посилання.", denied: "Доступ до календаря заборонено. Можливо, посилання застаріло — створіть нове.", notfound: "Календар за посиланням не знайдено. Можливо, посилання застаріло.", notics: "За посиланням не календар. Скопіюйте саме посилання iCal (.ics).",
+    size: "Календар завеликий (понад 2 МБ).", timeout: "Сервер календаря не відповів вчасно. Спробуйте пізніше.", offline: "Немає інтернету. Розклад оновиться, коли з’явиться зв’язок.", pass: "Потрібен пароль доступу. Його вводять у Налаштуваннях → Доступ до ШІ.", net: "Не вдалося завантажити календар. Спробуйте пізніше.", http: "Не вдалося завантажити календар. Спробуйте пізніше.", redirects: "Не вдалося завантажити календар. Спробуйте пізніше." };
+  const agoTxt = ts => { const m = Math.round((Date.now() - ts) / 60000); try { const rf = new Intl.RelativeTimeFormat(loc(), { numeric: 'auto' }); return m < 60 ? rf.format(-m, 'minute') : m < 1440 ? rf.format(-Math.round(m / 60), 'hour') : rf.format(-Math.round(m / 1440), 'day'); } catch (e) { return ''; } };
   const openNote = id => {
     if (id === 'new') { setNview(Date.now()); setNtext(''); setNfold(typeof fview === 'number' ? fview : ''); setFlow(true); }
     else { const n = notes.find(x => x.id === id); setNview(id); setNtext(n ? n.text : ''); setFlow(false); if (n && n.text.trim()) setLastMat({ k: 'note', id, title: n.text.trim().split('\n')[0].slice(0, 60) }); }
@@ -497,7 +551,7 @@ export default function Home() {
     setTab(k);
   };
   const formOf = i => ({ kind: isExam(i) ? 'exam' : i.kind || 'task', t: i.t, area: i.area, h: String(i.h), due: i.due || '', time: i.time || '', pri: i.pri || 1, note: i.note || '', repeat: i.repeat || 'none', until: i.until || '', folder: i.folder || '' });
-  const openEdit = i => { if (!i) return; sheetPrev.current = document.activeElement; setF(formOf(i)); setSheet(i.id); };
+  const openEdit = i => { if (!i) return; sheetPrev.current = document.activeElement; if (i.src === 'ical') { setIcsV(i.id); return; } setF(formOf(i)); setSheet(i.id); };
   // поля форми → запис (null, якщо форма невалідна); спільне для аркуша й деталі «Усі» на iPad
   const buildItem = fv => {
     if (!fv.t.trim()) return null;
@@ -1465,6 +1519,7 @@ export default function Home() {
             <button className="btn2" onClick={() => { sheetPrev.current = document.activeElement; const el = document.getElementById('bk-file'); if (el) el.click(); }}>{tr("Відновити з копії")}</button>
             <input id="bk-file" type="file" accept="application/json,.json" className="hidefile" tabIndex={-1} aria-hidden="true" onChange={e => { pickBackup(e.target.files && e.target.files[0]); e.target.value = ''; }} /></div>
           {sy.state === 'error' && <p className="hint err" role="alert" style={{ marginTop: 12 }}>{tf("Не вдалося синхронізувати: {reason}", { reason: sy.msg || '' })}</p>}
+          <p className="hint" style={{ marginTop: 12 }}>{tr("Посилання на підписку розкладу в копію не входить і не синхронізується: на іншому пристрої його треба вставити ще раз. Самі уроки з розкладу в копії є.")}</p>
         </section>;
         const cTheme = <div className="card"><div className="sec">{tr("Тема")}</div><div className="seg" role="group" aria-label={tr("Тема")}>{[['dark', tr("Темна")], ['light', tr("Світла")], ['auto', tr("Авто")]].map(([k, n]) => <button key={k} className={ui.theme === k ? 'on' : ''} aria-pressed={ui.theme === k} onClick={() => setUi({ ...ui, theme: k })}>{n}</button>)}</div></div>;
         // «Мій день» (capacity-model §3.2, copy.md §5.1): будні / вихідні однаково, за потреби — окремо по днях
@@ -1516,6 +1571,26 @@ export default function Home() {
         };
         const delPair = it => { setItems(its => its.filter(x => x.id !== it.id)); setToast({ text: tr("Видалено") + ': ' + it.t, undo: () => setItems(its => [...its, it]) }); };
         const cPairs = <div className="card prc"><h2 className="sec" id="set-pairs">{tr("Розклад пар")}</h2>
+          {/* підписка на розклад за посиланням (iCal: WebUntis, Google Calendar, будь-який .ics) */}
+          <section className="prc-sub" aria-labelledby="ics-h"><h3 className="dayc-t" id="ics-h">{tr("Підписка за посиланням")}</h3>
+            {ics.url ? <>
+              <p className="ics-st num"><Icon n="sync" s={18} /><span><b>{icsMask(ics.url)}</b><br />{icsBusy ? tr("Оновлюю…") : ics.last ? tf("Оновлено {ago} · подій: {n}", { ago: agoTxt(ics.last), n: ics.n || 0 }) : tr("Ще не оновлювалось")}</span></p>
+              {ics.err && <p className="hint err" role="alert">{tr(ICS_ERR[ics.err] || ICS_ERR.net)}</p>}
+              {!icsOff ? <div className="row"><button className="btn2" disabled={icsBusy} onClick={() => icsRefresh(ics.url, false)}>{icsBusy ? tr("Оновлюю…") : tr("Оновити зараз")}</button><button className="btn2 wn" onClick={() => setIcsOff(true)}>{tr("Відключити")}</button></div>
+                : <div className="ics-off" role="group" aria-labelledby="ics-off-t"><p id="ics-off-t">{tfp(items.filter(i => i.src === 'ical').length, ["Відключити підписку? З плану буде видалено {n} подію з розкладу. Ручні пари й задачі лишаться.", "Відключити підписку? З плану буде видалено {n} події з розкладу. Ручні пари й задачі лишаться.", "Відключити підписку? З плану буде видалено {n} подій з розкладу. Ручні пари й задачі лишаться."])}</p>
+                  <div className="row"><button className="btn2 wn" autoFocus onClick={icsDisconnect}>{tr("Відключити й видалити")}</button><button className="btn2" onClick={() => setIcsOff(false)}>{tr("Скасувати")}</button></div></div>}
+              <p className="hint">{tr("Розклад оновлюється, коли ви відкриваєте застосунок (не частіше ніж раз на 6 годин). Змінювати уроки треба в джерелі — тут лише ваші примітки.")}</p>
+            </> : <>
+              <p className="hint">{tr("Вставте посилання на календар (iCal, .ics) — уроки з’являться в Плані й оновлюватимуться самі.")}</p>
+              <div className="prc-sub-r"><label className="vh" htmlFor="prc-url">{tr("Посилання на календар")}</label>
+                <input id="prc-url" type="url" inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="https://… або webcal://…" value={icsDraft} aria-invalid={ics.err ? true : undefined} aria-describedby="ics-help"
+                  onChange={e => { setIcsDraft(e.target.value); if (ics.err) setIcsS(x => ({ ...x, err: '' })); }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); icsConnect(); } }} />
+                <button className="btn-a" disabled={!icsDraft.trim() || icsBusy} onClick={icsConnect}>{icsBusy ? tr("Підключаю…") : tr("Підключити")}</button></div>
+              {ics.err && <p className="hint err" role="alert">{tr(ICS_ERR[ics.err] || ICS_ERR.net)}</p>}
+              <p className="hint" id="ics-help">{tr("Де взяти: у WebUntis посилання на розклад зазвичай є в профілі (розділ «Freigaben» або iCal), якщо школа чи університет увімкнули цю функцію. У Google Календарі — у налаштуваннях календаря, «Секретна адреса у форматі iCal».")}</p>
+            </>}
+            <p className="hint ics-priv">{tr("Посилання особисте (містить ключ доступу). Воно зберігається лише на цьому пристрої: не синхронізується й не потрапляє в резервну копію.")}</p>
+          </section>
           {!pairs.length && !pf && <p className="hint">{tr("Пар ще немає. Додайте їх один раз — вони повторюватимуться щотижня.")}</p>}
           {[1, 2, 3, 4, 5, 6, 0].map(w => { const l = pairs.filter(x => pWd(x) === w).sort((x, y) => (x.time || '').localeCompare(y.time || '')); return l.length > 0 && <div key={w} className="prc-d" role="group" aria-label={wdName(w)}>
             <h3 className="tlbl">{wdName(w)}</h3>
@@ -1535,10 +1610,6 @@ export default function Home() {
             <p className="hint" id="prf-u-h">{tr("Після цієї дати пари не показуються й не плануються.")}</p>
             <div className="row"><button className="btn-a" disabled={!pfOk} onClick={addPairs}>{tr("Додати пару")}</button><button className="btn2" onClick={() => setPf(null)}>{tr("Скасувати")}</button></div>
           </section>}
-          {/* етап 3: підписка на розклад за посиланням (iCal з WebUntis) — лише заготовка, без логіки */}
-          <div className="prc-sub" aria-disabled="true"><h3 className="dayc-t">{tr("Підписка за посиланням")}</h3>
-            <p className="hint">{tr("Незабаром: вставте посилання на календар (iCal) з розкладу університету — пари оновлюватимуться самі.")}</p>
-            <div className="prc-sub-r"><label className="vh" htmlFor="prc-url">{tr("Посилання на календар")}</label><input id="prc-url" disabled placeholder="https://…/ical" /><button className="btn2" disabled>{tr("Підписатися")}</button></div></div>
         </div>;
         const cNew = <div className="card"><label className="sec" htmlFor="set-new">{tr("Нових карток на день")}</label>
           <input id="set-new" type="number" min="0" max="200" step="1" value={newLim} aria-describedby="set-new-h" onChange={e => setUi({ ...ui, newPerDay: Math.min(200, Math.max(0, parseInt(e.target.value, 10) || 0)) })} />
@@ -1886,6 +1957,20 @@ export default function Home() {
         </div></div>;
       })()}
 
+      {icsV != null && (() => {
+        const e = items.find(i => i.id === icsV); if (!e) return null;
+        const close = () => { setIcsV(null); const p0 = sheetPrev.current; sheetPrev.current = null; if (p0 && document.contains(p0)) setTimeout(() => p0.focus(), 0); };
+        return <div className="ov ovt" onClick={close} onKeyDown={k => { if (k.key === 'Escape') { k.stopPropagation(); close(); } }}><div className="sheet fsh icsd" role="dialog" aria-modal="true" aria-labelledby="icsd-t" onClick={k => k.stopPropagation()}>
+          <div className="shd"><h2 id="icsd-t" className={e.cancelled ? 'cxl-t' : ''}>{e.t}</h2><button className="ibtn" autoFocus onClick={close} aria-label={tr("Закрити")}><Icon n="close" s={20} /></button></div>
+          <p className="icsd-m num">{cap1(new Date(e.due + 'T00:00:00').toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' }))}{e.time ? ' · ' + e.time + '–' + hm(toMin(e.time) + Math.round((Number(e.h) || 1) * 60)) : ' · ' + tr("весь день")}{e.note ? ' · ' + e.note : ''}</p>
+          {e.cancelled && <p className="icsd-x">{tr("Скасовано в розкладі")}</p>}
+          <p className="icsd-src"><Icon n="sync" s={16} />{tr("З розкладу за посиланням. Назву, час і аудиторію змінюють у джерелі (наприклад, у WebUntis) — після оновлення тут буде так само.")}</p>
+          <label className="flab" htmlFor="icsd-n">{tr("Моя примітка")}</label>
+          <textarea id="icsd-n" rows={3} placeholder={tr("Наприклад: взяти лабораторний журнал")} defaultValue={e.pnote || ''} onBlur={k => { const v = k.target.value.trim(); setItems(its => its.map(i => (i.id === e.id ? { ...i, pnote: v } : i))); }} />
+          <p className="hint">{tr("Примітка лишається після оновлення розкладу.")}</p>
+          <div className="row"><button className="btn-a" onClick={() => { const el = document.getElementById('icsd-n'); if (el) setItems(its => its.map(i => (i.id === e.id ? { ...i, pnote: el.value.trim() } : i))); close(); }}>{tr("Готово")}</button></div>
+        </div></div>;
+      })()}
       {kbOpen && <div className="ov kbov" onClick={closeKb}><div className="sheet kbs" role="dialog" aria-modal="true" aria-labelledby="kb-title" onClick={e => e.stopPropagation()}>
         <div className="shd"><h2 id="kb-title">{tr("Клавіатурні скорочення")}</h2><button className="ibtn" autoFocus onClick={closeKb} aria-label={tr("Закрити")} title={tr("Закрити") + ' · Esc'}><Icon n="close" s={20} /></button></div>
         <p className="hint">{tr("⌘ — Command; на інших клавіатурах — Ctrl.")}</p>

@@ -4,7 +4,7 @@
 import { useRef, useState } from 'react';
 import { t as tr, tf, tfp, loc, getLang } from './i18n';
 import { occurs, isEv, isRep, isExam, ymd, toMin, hhmm, examHasWord } from './plan';
-import { fmtDur } from './today';
+import { fmtDur, SrcMark, lanes } from './today';
 
 const AREA = { study: 'Навчання', work: 'Робота', personal: 'Особисте', health: 'Здоров’я', home: 'Побут' };
 const normA = a => (AREA[a] ? a : 'personal');
@@ -30,7 +30,7 @@ export const LoadBar = ({ load }) => load ? <span className={'ldb' + (load === '
 export function dayData(d, items, plan, today) {
   const pd = plan.days.find(x => x.date === d) || null;
   const evs = items.filter(i => isEv(i) && occurs(i, d));
-  const timed = evs.filter(e => isTime(e.time)).map(e => { const s = toMin(e.time); return { kind: isExam(e) ? 'exam' : 'event', id: e.id, t: e.t, area: e.area, note: (e.note || '').split('\n')[0].slice(0, 30), s, e: Math.min(1440, s + Math.round((Number(e.h) > 0 ? Number(e.h) : isExam(e) ? 2 : 1) * 60)) }; });
+  const timed = evs.filter(e => isTime(e.time)).map(e => { const s = toMin(e.time); return { kind: isExam(e) ? 'exam' : 'event', id: e.id, t: e.t, area: e.area, src: e.src, cxl: !!e.cancelled, note: (e.note || '').split('\n')[0].slice(0, 30), s, e: Math.min(1440, s + Math.round((Number(e.h) > 0 ? Number(e.h) : isExam(e) ? 2 : 1) * 60)) }; });
   const blocks = pd ? pd.blocks.map(b => ({ ...b, kind: b.fixed ? 'task' : 'sug' })) : [];
   // задачі з часом у минулі дні (плану немає)
   const pastTimed = pd ? [] : items.filter(i => !isEv(i) && isTime(i.time) && (isRep(i) ? occurs(i, d) : i.due === d)).map(i => { const s = toMin(i.time); return { kind: 'task', id: i.id, t: i.t, area: i.area, s, e: s + Math.round((Number(i.h) || 1) * 60) }; });
@@ -44,19 +44,7 @@ export function dayData(d, items, plan, today) {
   const late = plan.late.filter(l => l.reason !== 'overdue' && l.due === d);
   return { d, pd, all, timed, untimed, nTasks, late, load: pd ? pd.load : null, past: d < today };
 }
-// колонки для блоків, що перекриваються
-function lanes(list) {
-  const out = []; let grp = [], cols = [], maxE = -1;
-  const flush = () => { grp.forEach(x => { x.n = cols.length; }); grp = []; cols = []; };
-  for (const b of list) {
-    const ve = Math.max(b.e, b.s + 30);
-    if (b.s >= maxE) { flush(); maxE = -1; }
-    let c = cols.findIndex(end => end <= b.s); if (c < 0) { c = cols.length; cols.push(ve); } else cols[c] = ve;
-    const o = { ...b, col: c }; grp.push(o); out.push(o); maxE = Math.max(maxE, ve);
-  }
-  flush(); return out;
-}
-const summary = (dd, compact) => [dd.timed.length ? tfp(dd.timed.length, ["{n} подія", "{n} події", "{n} подій"]) : '', dd.nTasks ? tfp(dd.nTasks, ["{n} задача", "{n} задачі", "{n} задач"]) : '', !compact && dd.pd && dd.pd.freeMin ? tf("вільно {dur}", { dur: fmtDur(dd.pd.freeMin) }) : ''].filter(Boolean).join(' · ');
+const summary = (dd, compact) => [dd.timed.filter(e => !e.cxl).length ? tfp(dd.timed.filter(e => !e.cxl).length, ["{n} подія", "{n} події", "{n} подій"]) : '', dd.nTasks ? tfp(dd.nTasks, ["{n} задача", "{n} задачі", "{n} задач"]) : '', !compact && dd.pd && dd.pd.freeMin ? tf("вільно {dur}", { dur: fmtDur(dd.pd.freeMin) }) : ''].filter(Boolean).join(' · ');
 
 // ===== Тиждень =====
 export function WeekView({ items, plan, cfg, now, sel, grid, onDay, onEdit, onAddPairs }) {
@@ -76,10 +64,10 @@ export function WeekView({ items, plan, cfg, now, sel, grid, onDay, onEdit, onAd
   const blk = (x, b) => {
     const past = x.d < today || (x.d === today && b.e <= nowMin), cur = x.d === today && b.s <= nowMin && nowMin < b.e;
     const it = items.find(i => i.id === b.id), sug = b.kind === 'sug', ht = Math.max(20, y(b.e) - y(b.s) - 2);
-    const cls = 'wblk tblk c-' + normA(b.area) + (sug ? ' sug' : '') + (b.kind === 'exam' ? ' exam' : '') + (past && !sug ? ' past' : '') + (past && sug ? ' sug-p' : '') + (cur && !sug ? ' is-cur' : '') + (ht < 34 ? ' row1' : '');
+    const cls = 'wblk tblk c-' + normA(b.area) + (sug ? ' sug' : '') + (b.kind === 'exam' ? ' exam' : '') + (past && !sug ? ' past' : '') + (past && sug ? ' sug-p' : '') + (cur && !sug && !b.cxl ? ' is-cur' : '') + (ht < 34 ? ' row1' : '') + (b.cxl ? ' cxl' : '');
     return <button key={b.kind + b.id + b.s} className={cls} style={{ top: y(b.s) + 1, height: ht, left: 'calc(' + (b.col / b.n * 100) + '% + 3px)', width: 'calc(' + (100 / b.n) + '% - 6px)' }}
-      onClick={() => it && onEdit(it)} aria-label={(b.kind === 'exam' && !examHasWord(b.t) ? tr("Іспит") + ': ' : '') + b.t + ', ' + hhmm(b.s) + '–' + hhmm(b.e) + (sug ? ', ' + tr("запропоновано") : '')}>
-      <span className="tblk-n">{b.kind === 'exam' && <span className="dia" aria-hidden="true" />}{b.t}{b.part ? ' (' + b.part + ')' : ''}</span>
+      onClick={() => it && onEdit(it)} aria-label={(b.kind === 'exam' && !examHasWord(b.t) ? tr("Іспит") + ': ' : '') + b.t + ', ' + hhmm(b.s) + '–' + hhmm(b.e) + (sug ? ', ' + tr("запропоновано") : '') + (b.cxl ? ', ' + tr("скасовано") : '') + (b.src === 'ical' ? ', ' + tr("з розкладу") : '')}>
+      <span className="tblk-n">{b.kind === 'exam' && <span className="dia" aria-hidden="true" />}{b.t}{b.part ? ' (' + b.part + ')' : ''}{b.src === 'ical' && <SrcMark />}</span>
       {ht >= 34 && <span className="tblk-s num">{sug ? hhmm(b.s) + '–' + hhmm(b.e) : hhmm(b.s)}{sug && <> · <em>{tr("запропоновано")}</em></>}</span>}
     </button>;
   };
@@ -123,10 +111,10 @@ export function WeekView({ items, plan, cfg, now, sel, grid, onDay, onEdit, onAd
       {!x.all.length && !x.untimed.length ? <p className="cap">{tr("Вільний день")}</p> : <>
         <p className="cap num">{summary(x)}{x.late.length > 0 && <span className="wkl-late"> · <I n="alert" s={14} />{tf("бракує {dur}", { dur: fmtDur(x.late.reduce((a, l) => a + l.leftMin, 0)) })}</span>}</p>
         {x.all.map(b => { const it = items.find(i => i.id === b.id), cur = x.d === today && b.s <= nowMin && nowMin < b.e, past = x.d < today || (x.d === today && b.e <= nowMin);
-          return <button key={b.kind + b.id + b.s} className={'wkl-r' + (cur ? ' is-cur' : '') + (past ? ' past' : '')} onClick={() => it && onEdit(it)}>
+          return <button key={b.kind + b.id + b.s} className={'wkl-r' + (cur && !b.cxl ? ' is-cur' : '') + (past ? ' past' : '') + (b.cxl ? ' cxl' : '')} onClick={() => it && onEdit(it)}>
             <b className="num">{hhmm(b.s)}</b><i className={'wkl-bar c-' + normA(b.area) + (b.kind === 'sug' ? ' sug' : '')} aria-hidden="true" />
-            <span className="wkl-b"><span className="wkl-n">{b.kind === 'exam' && !examHasWord(b.t) ? tr("Іспит") + ': ' : ''}{b.t}{b.part ? ' (' + b.part + ')' : ''}</span>
-              <span className="wkl-m">{b.kind === 'sug' ? <><em>{tr("запропоновано")}</em> · {fmtDur(b.e - b.s)}</> : b.note || ''}{cur ? <> · <em className="is-now">{tr("зараз")}</em></> : null}</span></span></button>; })}
+            <span className="wkl-b"><span className="wkl-n">{b.kind === 'exam' && !examHasWord(b.t) ? tr("Іспит") + ': ' : ''}{b.t}{b.part ? ' (' + b.part + ')' : ''}{b.src === 'ical' && <SrcMark />}</span>
+              <span className="wkl-m">{b.cxl ? tr("скасовано") + ' · ' : ''}{b.kind === 'sug' ? <><em>{tr("запропоновано")}</em> · {fmtDur(b.e - b.s)}</> : b.note || ''}{cur ? <> · <em className="is-now">{tr("зараз")}</em></> : null}</span></span></button>; })}
         {x.untimed.length > 0 && <p className="wkl-nt"><span className="tlbl">{tr("Без часу")}</span> {x.untimed.map(u => u.t).join(' · ')}</p>}
       </>}
     </section>)}

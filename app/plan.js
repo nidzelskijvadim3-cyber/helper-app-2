@@ -117,6 +117,8 @@ export function makePlan(items, settings, now = new Date(), horizon = 60) {
     let looseMin = 0, used = 0;
     for (const ev of events) {
       if (!occurs(ev, date)) continue;
+      // скасовані уроки з розкладу (STATUS:CANCELLED) і події на весь день (канікули, свята) час не займають
+      if (ev.cancelled || ev.allDay) continue;
       if (isExam(ev) && !flags.includes('examDay')) flags.push('examDay');
       const len = Math.round(evHours(ev) * 60);
       // перерва (буфер) лише навколо подій: пара вимагає дороги, задача — ні

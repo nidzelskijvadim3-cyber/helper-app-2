@@ -49,6 +49,20 @@ const P = {
   hide: <><path d="M3 12s3.5-6.5 9-6.5S21 12 21 12s-3.5 6.5-9 6.5S3 12 3 12z" /><circle cx="12" cy="12" r="2.5" /></>,
 };
 const I = ({ n, s = 20 }) => <svg className="ti" viewBox="0 0 24 24" width={s} height={s} aria-hidden="true">{P[n]}</svg>;
+// позначка джерела «з розкладу за посиланням» (iCal); текст — у aria-label блоку
+export const SrcMark = () => <svg className="ti srcm" viewBox="0 0 24 24" width={13} height={13} aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" /><path d="M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16" /><path d="M20 20v-4h-4" /></svg>;
+// колонки для блоків, що перекриваються (спільне для «Сьогодні» і Тижня)
+export function lanes(list) {
+  const out = []; let grp = [], cols = [], maxE = -1;
+  const flush = () => { grp.forEach(x => { x.n = cols.length; }); grp = []; cols = []; };
+  for (const b of [...list].sort((a, c) => a.s - c.s || c.e - a.e)) {
+    const ve = Math.max(b.e, b.s + 30);
+    if (b.s >= maxE) { flush(); maxE = -1; }
+    let c = cols.findIndex(end => end <= b.s); if (c < 0) { c = cols.length; cols.push(ve); } else cols[c] = ve;
+    const o = { ...b, col: c }; grp.push(o); out.push(o); maxE = Math.max(maxE, ve);
+  }
+  flush(); return out;
+}
 const Dot = ({ a }) => <span className={'tdot c-' + normA(a)} aria-hidden="true" />;
 const Ck = ({ checked, onChange, label }) => <label className="ck"><input type="checkbox" checked={!!checked} onChange={onChange} aria-label={label} /></label>;
 
@@ -115,14 +129,16 @@ export default function Today(p) {
 
   // ===== події дня (з часом) і блоки плану =====
   const evToday = items.filter(i => isEv(i) && occurs(i, D));
-  const timedEv = evToday.filter(e => isTime(e.time)).map(e => { const s = toMin(e.time); return { kind: isExam(e) ? 'exam' : 'event', id: e.id, t: e.t, area: e.area, note: e.note || '', s, e: Math.min(1440, s + Math.round((Number(e.h) > 0 ? Number(e.h) : isExam(e) ? 2 : 1) * 60)) }; }).sort((a, b) => a.s - b.s);
+  const timedEv = evToday.filter(e => isTime(e.time)).map(e => { const s = toMin(e.time); return { kind: isExam(e) ? 'exam' : 'event', id: e.id, t: e.t, area: e.area, note: e.note || '', src: e.src, cxl: !!e.cancelled, s, e: Math.min(1440, s + Math.round((Number(e.h) > 0 ? Number(e.h) : isExam(e) ? 2 : 1) * 60)) }; }).sort((a, b) => a.s - b.s);
   const blocks = day0 ? day0.blocks.map(b => ({ ...b, kind: b.fixed ? 'task' : 'sug' })) : [];
   const evNote = e => (e.note || '').split('\n')[0].slice(0, 40);
 
   // ===== Зараз / Далі =====
-  const curEv = timedEv.find(e => e.s <= nowMin && nowMin < e.e);
+  // скасовані уроки з розкладу не стають «Зараз» / «Далі» (на шкалі — перекреслені)
+  const liveEv = timedEv.filter(e => !e.cxl);
+  const curEv = liveEv.find(e => e.s <= nowMin && nowMin < e.e);
   const curBl = !curEv && blocks.find(b => b.s <= nowMin && nowMin < b.e && !b.done);
-  const nextEv = timedEv.find(e => e.s > nowMin);
+  const nextEv = liveEv.find(e => e.s > nowMin);
   const after = nowMin >= winE0;
   const tomorrowFirst = (() => { const d = addD(today, 1); return items.filter(i => isEv(i) && occurs(i, d) && isTime(i.time)).sort((a, b) => a.time.localeCompare(b.time))[0]; })();
   const examSoon = exams.find(e => { const n = daysTo(e.due, today); return n === 0 || n === 1; });
@@ -303,11 +319,12 @@ export default function Today(p) {
     const it = byId.get(b.id), a = normA(b.area);
     const sug = b.kind === 'sug', ex = b.kind === 'exam';
     const when = hhmm(b.s) + '–' + (b.e >= 1440 ? '24:00' : hhmm(b.e));
-    const sub = [when, b.kind === 'event' && evNote(b), b.part && '(' + b.part + ')', cur && (b.kind === 'event' || ex) && tr("зараз")].filter(Boolean);
-    const cls = 'tblk c-' + a + (sug ? ' sug' : '') + (ex ? ' exam' : '') + (past && !sug ? ' past' : '') + (past && sug ? ' past sug-p' : '') + (cur && !sug ? ' is-cur' : '') + (ht < 40 ? ' row1' : '') + (b.done ? ' done' : '');
-    const aria = (ex && !examHasWord(b.t) ? tr("Іспит") + ': ' : '') + b.t + ', ' + when + (sug ? ', ' + tr("запропоновано") : '') + (b.done ? ', ' + tr("Виконано") : '');
-    return <button key={b.kind + b.id + '-' + b.s} className={cls} style={{ top, height: ht }} onClick={() => it && onEdit(it)} aria-label={aria}>
-      <span className="tblk-n">{ex && <span className="dia" aria-hidden="true" />}{b.t}</span>
+    const sub = [when, b.cxl && tr("скасовано"), b.kind === 'event' && evNote(b), b.part && '(' + b.part + ')', cur && !b.cxl && (b.kind === 'event' || ex) && tr("зараз")].filter(Boolean);
+    const cls = 'tblk c-' + a + (sug ? ' sug' : '') + (ex ? ' exam' : '') + (past && !sug ? ' past' : '') + (past && sug ? ' past sug-p' : '') + (cur && !sug && !b.cxl ? ' is-cur' : '') + (ht < 40 ? ' row1' : '') + (b.done ? ' done' : '') + (b.cxl ? ' cxl' : '');
+    const aria = (ex && !examHasWord(b.t) ? tr("Іспит") + ': ' : '') + b.t + ', ' + when + (sug ? ', ' + tr("запропоновано") : '') + (b.done ? ', ' + tr("Виконано") : '') + (b.cxl ? ', ' + tr("скасовано") : '') + (b.src === 'ical' ? ', ' + tr("з розкладу") : '');
+    const lw = b.n > 1 ? { left: 'calc(' + (b.col / b.n * 100) + '% + ' + (b.col ? 2 : 0) + 'px)', width: 'calc(' + (100 / b.n) + '% - 4px)', right: 'auto' } : null;
+    return <button key={b.kind + b.id + '-' + b.s} className={cls} style={{ top, height: ht, ...lw }} onClick={() => it && onEdit(it)} aria-label={aria}>
+      <span className="tblk-n">{ex && <span className="dia" aria-hidden="true" />}{b.t}{b.src === 'ical' && <SrcMark />}</span>
       <span className="tblk-s num">{sub.join(' · ')}{sug && <> · <em>{tr("запропоновано")}</em></>}</span>
     </button>;
   };
@@ -326,7 +343,7 @@ export default function Today(p) {
       }}>
         {Array.from({ length: h1 - h0 + 1 }, (_, k) => { const m = (h0 + k) * 60; const hideLbl = showNow && Math.abs(nowMin - m) < 20; return <div key={k} className="tl2-r" style={{ top: k * HH }}>{!hideLbl && <span className="tl2-h num" aria-hidden="true">{pad2(h0 + k)}:00</span>}</div>; })}
         {freeW.map(w => <div key={'f' + w.s} className="tl2-free num" style={{ top: y(Math.max(w.s, nowMin)) + 4 }} aria-hidden="true">{tf("вільно {start}–{end}", { start: hhmm(Math.max(w.s, Math.ceil(nowMin / 15) * 15)), end: hhmm(w.e) })}</div>)}
-        <div className="tl2-items">{allTl.map(tlBlock)}</div>
+        <div className="tl2-items">{lanes(allTl).map(tlBlock)}</div>
         {showNow && <><div className="tl2-now" style={{ top: y(nowMin) - 1 }} aria-hidden="true" /><div className="tl2-nowb num" style={{ top: y(nowMin) }} aria-hidden="true">{hhmm(nowMin)}</div></>}
       </div>
     </div>
@@ -351,7 +368,7 @@ export default function Today(p) {
     {!planMode && <header className="td-hd"><div><p className="td-eb num">{dateLbl}{wide ? ' · ' + tf("тиждень {n}", { n: isoWeek(now) }) : ''}</p><h1 className="disp">{tr("Сьогодні")}</h1></div>
       {offline && <span className="offp"><I n="cloud" s={16} />{tr("Офлайн")}</span>}</header>}
     <div className="td-grid">
-      {planMode ? <p className="td-sum cap num">{[tfp(timedEv.length, ["{n} подія", "{n} події", "{n} подій"]), day0 && tf("вільно {dur}", { dur: fmtDur(day0.freeMin) }), day0 && (day0.limitMin > 0 ? tf("навчання {x} з {y}", { x: fmtDur(day0.studyMin), y: fmtDur(day0.limitMin) }) : tr("Вихідний")), D < today && tr("Минулий день")].filter(Boolean).join(' · ')}</p>
+      {planMode ? <p className="td-sum cap num">{[tfp(liveEv.length, ["{n} подія", "{n} події", "{n} подій"]), day0 && tf("вільно {dur}", { dur: fmtDur(day0.freeMin) }), day0 && (day0.limitMin > 0 ? tf("навчання {x} з {y}", { x: fmtDur(day0.studyMin), y: fmtDur(day0.limitMin) }) : tr("Вихідний")), D < today && tr("Минулий день")].filter(Boolean).join(' · ')}</p>
         : <div className="td-now">{now1}</div>}
       {alarm && <div className="td-alarm">{alarm}</div>}
       <section className="td-tasks" aria-labelledby="tk-h">

@@ -2346,3 +2346,27 @@ h2.tlbl,h3.tlbl{font-family:var(--font-body);font-weight:600}
 .dayd summary{font-size:var(--fs-sm)}
 @media (max-width:599px){.lh2{flex-direction:column;align-items:flex-start;gap:var(--s-3)}.lh2>div:first-child{width:100%}}
 .wk2-nt>.tlbl{overflow-wrap:anywhere;hyphens:auto;padding-right:4px;letter-spacing:.02em}
+/* =====================================================================
+   «Папір» · етап 3: підписка на розклад (iCal)
+   ===================================================================== */
+/* скасований урок: лишається на шкалі перекресленим і блідим (видно, що його скасували), але час не займає */
+.tblk.cxl{background:var(--surface);border-left-color:var(--bd-field);box-shadow:none}
+.tblk.cxl .tblk-n{text-decoration:line-through;color:var(--tx2)}
+.tblk.cxl .tblk-s{color:var(--tx3)}
+.wkl-r.cxl .wkl-n{text-decoration:line-through;color:var(--tx2)}.wkl-r.cxl .wkl-bar{background:var(--bd-field)}
+.srcm{display:inline-block;margin-left:5px;vertical-align:-1px;color:var(--tx3);flex:none}
+.ics-st{display:flex;align-items:flex-start;gap:10px;margin:var(--s-2) 0;font-size:var(--fs-cap);color:var(--tx2)}
+.ics-st b{color:var(--tx);font-size:var(--fs-sm);font-weight:600;word-break:break-all}
+.ics-st svg{color:var(--tx3);margin-top:2px;flex:none}
+.ics-off{margin:var(--s-2) 0;padding:var(--s-3);border-radius:var(--r-md);background:var(--wn-soft)}
+.ics-off p{margin:0 0 var(--s-2);font-size:var(--fs-sm)}
+.ics-priv{margin-top:var(--s-3)}
+.prc-sub .btn-a{flex:none;min-height:48px}
+.icsd{max-width:520px}
+.icsd-m{margin:0 0 var(--s-2);color:var(--tx2);font-size:var(--fs-sm)}
+.icsd-x{margin:0 0 var(--s-2);color:var(--wn);font-weight:600;font-size:var(--fs-sm)}
+.cxl-t{text-decoration:line-through}
+.icsd-src{display:flex;gap:8px;align-items:flex-start;margin:0 0 var(--s-3);padding:var(--s-2) var(--s-3);border-radius:var(--r-sm);background:var(--fill);font-size:var(--fs-cap);color:var(--tx2)}
+.icsd-src svg{flex:none;margin-top:1px}
+.prc>.prc-sub{margin:0 0 var(--s-5);padding:0 0 var(--s-4);border-top:0;border-bottom:var(--line) solid var(--bd2)}
+.icsd{padding:var(--s-5)!important}.icsd .shd{padding:0 0 var(--s-2)}
