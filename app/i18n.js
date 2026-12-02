@@ -1284,6 +1284,7 @@ export const DE = {
  "Перерва навколо подій": "Puffer um Termine",
  "Без перерви": "Kein Puffer",
  "Час на дорогу й відпочинок до і після кожної події. Задачі сюди не ставляться.": "Zeit für Weg und Pause vor und nach jedem Termin. Hier werden keine Aufgaben eingeplant.",
+ "Скільки нових карток додавати щодня.": "Wie viele neue Karten täglich dazukommen.",
 };
 // Множина: українська — 3 форми (1 картка, 2 картки, 5 карток), німецька — 2 (переклад форм f1 і f5).
 export function plural(n, f1, f2, f5) {
