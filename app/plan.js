@@ -28,6 +28,10 @@ export function occurs(i, d) {
 }
 
 // Тривалість події в годинах: з даних; без тривалості — 1 год (іспит — 2 год, як при створенні іспиту і на шкалі дня).
+// назва іспиту без повтору префікса: «Іспит: Іспит з фізики» → «Іспит з фізики»
+const EXP = /^\s*(іспит|залік|екзамен|екзамін|prüfung|klausur|exam)/i;
+export const examHasWord = t => EXP.test(String(t || ''));
+export const examName = t => String(t || '').replace(/^\s*(іспит|prüfung)\s*[:–—-]\s*/i, '');
 export const evHours = e => (Number(e.h) > 0 ? Number(e.h) : isExam(e) ? 2 : 1);
 
 // ===== Налаштування «Мій день» =====
@@ -36,6 +40,7 @@ export const DAY0 = {
   dayWin: [0, 1, 2, 3, 4, 5, 6].map(i => (i === 0 || i === 6 ? { s: '10:00', e: '22:00' } : { s: '08:00', e: '22:00' })),
   studyMax: [4, 4, 4, 4, 4, 4, 4], // год; 0 = вихідний від навчання
   buffer: 15, minBlock: 30, wholeUpTo: 60, // хв
+  pairLen: 90, semEnd: '', // тривалість пари за замовчуванням (хв, гіпотеза) і кінець семестру для «Розкладу пар»
   dayOver: {}, // { 'YYYY-MM-DD': { off?, extra? (хв), winEnd? 'HH:MM' } } — разові зміни дня
   dismissed: {} // { id: 'YYYY-MM-DD' } — тривогу сховано до завтра
 };
@@ -53,6 +58,8 @@ export function normDay(v) {
     buffer: Math.max(0, num(o.buffer, DAY0.buffer)),
     minBlock: Math.max(5, num(o.minBlock, DAY0.minBlock)),
     wholeUpTo: Math.max(0, num(o.wholeUpTo, DAY0.wholeUpTo)),
+    pairLen: Math.min(300, Math.max(15, num(o.pairLen, DAY0.pairLen))),
+    semEnd: isDate(o.semEnd) ? o.semEnd : '',
     dayOver: o.dayOver && typeof o.dayOver === 'object' ? o.dayOver : {},
     dismissed: o.dismissed && typeof o.dismissed === 'object' ? o.dismissed : {}
   };
