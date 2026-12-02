@@ -126,7 +126,7 @@ export function WeekView({ items, plan, cfg, now, sel, grid, onDay, onEdit, onAd
           return <button key={b.kind + b.id + b.s} className={'wkl-r' + (cur ? ' is-cur' : '') + (past ? ' past' : '')} onClick={() => it && onEdit(it)}>
             <b className="num">{hhmm(b.s)}</b><i className={'wkl-bar c-' + normA(b.area) + (b.kind === 'sug' ? ' sug' : '')} aria-hidden="true" />
             <span className="wkl-b"><span className="wkl-n">{b.kind === 'exam' && !examHasWord(b.t) ? tr("Іспит") + ': ' : ''}{b.t}{b.part ? ' (' + b.part + ')' : ''}</span>
-              <span className="wkl-m">{b.kind === 'sug' ? <><em>{tr("запропоновано")}</em> · {fmtDur(b.e - b.s)}</> : b.note || ''}{cur ? <> · <em className="now">{tr("зараз")}</em></> : null}</span></span></button>; })}
+              <span className="wkl-m">{b.kind === 'sug' ? <><em>{tr("запропоновано")}</em> · {fmtDur(b.e - b.s)}</> : b.note || ''}{cur ? <> · <em className="is-now">{tr("зараз")}</em></> : null}</span></span></button>; })}
         {x.untimed.length > 0 && <p className="wkl-nt"><span className="tlbl">{tr("Без часу")}</span> {x.untimed.map(u => u.t).join(' · ')}</p>}
       </>}
     </section>)}

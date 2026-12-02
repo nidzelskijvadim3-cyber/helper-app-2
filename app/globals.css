@@ -2220,7 +2220,7 @@ body{font-size:var(--fs-body);line-height:var(--lh-body)}
 .wkl-b{display:flex;flex-direction:column;min-width:0}
 .wkl-n{font-size:var(--fs-sm);font-weight:500;overflow-wrap:anywhere}
 .wkl-m{font-size:var(--fs-cap);color:var(--tx2)}
-.wkl-m em{font-style:normal;color:var(--c-study);font-weight:600}.wkl-m em.now{color:var(--accent-tx)}
+.wkl-m em{font-style:normal;color:var(--c-study);font-weight:600}.wkl-m em.is-now{color:var(--accent-tx)}
 .wkl-nt{margin:var(--s-2) 0 0;font-size:var(--fs-cap);color:var(--tx2)}
 /* ---------- Місяць ---------- */
 .mo2{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-5)}
