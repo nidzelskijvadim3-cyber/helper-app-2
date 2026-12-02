@@ -45,14 +45,38 @@ function cleanTitle(s) {
   return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
 }
 
-export function localParse(text, now = new Date()) {
+// Хештеги сфер (першочергово перед ключовими словами). #дім — синонім #побут (copy.md, Р1).
+const TAGS = [
+  ['study', ['навчання', 'навч', 'lernen', 'studium', 'uni']],
+  ['work', ['робота', 'arbeit', 'job']],
+  ['personal', ['особисте', 'privat', 'persönlich']],
+  ['health', ['здоровʼя', 'здоровя', 'здоров', 'gesundheit']],
+  ['home', ['побут', 'дім', 'haushalt', 'zuhause']],
+];
+// Задача-дедлайн з часом («здати лабу о 13», «реферат до 13:00»): лишається задачею з time, а не подією.
+const DEADLINE = '(?:здати|здаю|здача|дедлайн|deadline|abgabe|abgeben)';
+
+// opts.folders — [{id, name}] для «@папка» (збіг з початком назви, без регістру).
+export function localParse(text, now = new Date(), opts = {}) {
   let s = ' ' + String(text || '').replace(/[’'`]/g, 'ʼ') + ' ';
   const cut = m => { s = s.replace(m, ' '); };
   const today = new Date(now); today.setHours(0, 0, 0, 0);
-  let date = null, time = '', h = 0, repeat = 'none', wdRep = null;
+  let date = null, time = '', h = 0, repeat = 'none', wdRep = null, tagArea = '', pri = 1, folderQ = '', deadline = false;
+  let m;
+  // ---- сфера: #хештег ----
+  if ((m = s.match(re('(?<![\\p{L}\\p{N}])#([\\p{L}ʼ]+)')))) {
+    const tg = m[1].toLowerCase();
+    const hit = TAGS.find(([, ws]) => ws.some(w => tg === w || (w.length >= 4 && tg.startsWith(w))));
+    if (hit) { tagArea = hit[0]; cut(m[0]); }
+  }
+  // ---- папка: @назва ----
+  if ((m = s.match(re('(?<![\\p{L}\\p{N}])@([\\p{L}\\p{N}ʼ_\\-]+)')))) { folderQ = m[1]; cut(m[0]); }
+  // ---- важливість: «!» або «!!» окремим словом ----
+  if ((m = s.match(/(^|\s)!{1,3}(?=\s)/))) { pri = 2; cut(m[0]); }
+  // ---- дедлайн з часом: «до 13:00», «bis 13 Uhr», слова «здати», «дедлайн» ----
+  if (re(L + '(?:до|bis)\\s+\\d{1,2}(?::\\d{2}|\\s*(?:uhr|год))' + R).test(s) || re(L + DEADLINE).test(s)) deadline = true;
 
   // ---- повтор ----
-  let m;
   if ((m = s.match(re(L + '(?:щодня|кожного дня|кожен день|täglich|jeden tag)' + R)))) { repeat = 'daily'; cut(m[0]); }
   else if ((m = s.match(re(L + '(?:у будні|в будні|по буднях|щобудня|werktags|an werktagen)' + R)))) { repeat = 'weekdays'; cut(m[0]); }
   else if ((m = s.match(re(L + '(?:щотижня|кожного тижня|wöchentlich|jede woche)' + R)))) { repeat = 'weekly'; cut(m[0]); }
@@ -95,9 +119,9 @@ export function localParse(text, now = new Date()) {
 
   // ---- час ----
   const setT = (hh, mm) => { if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) { time = pad(hh) + ':' + pad(mm); return true; } return false; };
-  if ((m = s.match(re(L + '(?:о|об|um|at|з|von|ab)?\\s*(\\d{1,2}):(\\d{2})(?:\\s*(?:год(?:ині)?|uhr))?(?![\\d])')))) { if (setT(+m[1], +m[2])) cut(m[0]); }
+  if ((m = s.match(re(L + '(?:(?:о|об|um|at|з|von|ab|до|bis)\\s*)?(\\d{1,2}):(\\d{2})(?:\\s*(?:год(?:ині)?|uhr))?(?![\\d])')))) { if (setT(+m[1], +m[2])) cut(m[0]); }
   if (!time && (m = s.match(re(L + '(?:о|об|um)\\s+(\\d{1,2})(?:[.](\\d{2}))?(?:\\s*(?:-?й|-?ій|год(?:ині)?|uhr))?' + R)))) { if (setT(+m[1], m[2] ? +m[2] : 0)) cut(m[0]); }
-  if (!time && (m = s.match(re(L + '(\\d{1,2})(?:[.](\\d{2}))?\\s*uhr' + R)))) { if (setT(+m[1], m[2] ? +m[2] : 0)) cut(m[0]); }
+  if (!time && (m = s.match(re(L + '(?:(?:до|bis)\\s+)?(\\d{1,2})(?:[.](\\d{2}))?\\s*uhr' + R)))) { if (setT(+m[1], m[2] ? +m[2] : 0)) cut(m[0]); }
   // «13 год» без прийменника: 13–23 — це час (такої довгої задачі майже не буває), 1–12 — тривалість
   if (!time && (m = s.match(re(L + '(?<!на\\s)(1[3-9]|2[0-3])\\s*год(?:ині)?' + R)))) { if (setT(+m[1], 0)) cut(m[0]); }
 
@@ -118,9 +142,21 @@ export function localParse(text, now = new Date()) {
   const t = cleanTitle(s);
   if (!t) return null;
   const low = t.toLowerCase();
-  let area = 'study';
-  for (const [a, ws] of AREA_WORDS) if (ws.some(w => low.includes(w))) { area = a; break; }
+  // папка: збіг з початком назви (без регістру); кілька збігів → вибір, жодного → «Папку не знайдено»
+  let folder = '', folderAmb = null, folderMiss = '';
+  if (folderQ) {
+    const q = folderQ.toLowerCase().replace(/ʼ/g, '’');
+    const fs = (opts.folders || []).filter(f => String(f.name || '').toLowerCase().replace(/[ʼ']/g, '’').startsWith(q));
+    const exact = fs.filter(f => String(f.name).toLowerCase() === q);
+    if (exact.length === 1 || fs.length === 1) folder = (exact.length === 1 ? exact[0] : fs[0]).id;
+    else if (fs.length > 1) folderAmb = fs.map(f => f.id);
+    else folderMiss = folderQ;
+  }
+  // сфера: хештег → ключові слова → папка предмета (учбова) → за замовчуванням «Навчання»
+  let area = tagArea || 'study';
+  if (!tagArea && folder === '') for (const [a, ws] of AREA_WORDS) if (ws.some(w => low.includes(w))) { area = a; break; }
   const ds = date ? ymd(date) : '';
-  if (time) return { type: 'add_event', t, area, date: ds, time, h: h || 1, repeat };
-  return { type: 'add_task', t, area, h: h || 1, due: ds, pri: 1, repeat };
+  const extra = { pri, folder, folderAmb, folderMiss, hSet: h > 0, areaSet: !!tagArea, dateSet: !!date };
+  if (time && !deadline) return { type: 'add_event', t, area, date: ds, time, h: h || 1, repeat, ...extra };
+  return { type: 'add_task', t, area, h: h || 1, due: ds, time, repeat, ...extra };
 }
