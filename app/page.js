@@ -1,13 +1,17 @@
 'use client';
 import { useState, useEffect, useMemo, useRef, Fragment } from 'react';
+import { createPortal } from 'react-dom';
 import Materials, { bridge, listDocs, putDoc, delDoc, newDoc, shrink, reparentDocs, docMaterial, materialOf, TEXT_PAGES, PALETTE_C, SOLID, colorKey } from './docs';
 import { FolderGlyph, FOLDER_COLORS, FICONS, LineIcon, isHex } from './folder-icons';
 import { canMoveFolder, folderPath } from './lib';
 import { syncNow, syncStatus, getSyncMeta, setSyncOn } from './sync';
 import { nsKey, listAccounts, getActiveId, setActiveId, addAccount, activeAccount, deriveAccountId, validateCredentials } from './accounts';
-import { t as tr, loc, setLang, getLang, plural } from './i18n';
+import { t as tr, tf, tfp, loc, setLang, getLang, plural } from './i18n';
 import Assistant, { migrateChats, AiPanel } from './assistant';
-import { occurs, makePlan, isEv, isRep, isExam, openTasks, dayCount } from './plan';
+import { occurs, makePlan, isEv, isRep, isExam, openTasks, dayCount, normDay, migrateDay, examHasWord, examName } from './plan';
+import Today, { fmtDur, QuickAdd } from './today';
+import { WeekView, MonthView, weekStart, addD as addDay } from './planviews';
+import { parseICS, expandICS, mergeICS } from './ics';
 import { localParse } from './qparse';
 import { buildBackup, downloadBlob, backupName, inspectBackup, applyBackup, getBkMeta, setBkMeta } from './backup';
 import { SC, SC_GROUPS, scFind, inField, composing, oneKeysOn, setOneKeys, keyLabel, announce } from './shortcuts';
@@ -15,31 +19,34 @@ import { normCard, needsNorm, preview as srsPreview, queue as srsQueue, nextUp, 
 
 const DN = ['Нд', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
 const DNF = ['неділя', 'понеділок', 'вівторок', 'середа', 'четвер', 'п’ятниця', 'субота'];
-const AREA = { study: 'Навчання', work: 'Робота', personal: 'Особисте', health: 'Здоров’я', home: 'Дім' };
+const AREA = { study: 'Навчання', work: 'Робота', personal: 'Особисте', health: 'Здоров’я', home: 'Побут' };
 const REP = { none: 'Не повторювати', daily: 'Щодня', weekdays: 'У будні', weekly: 'Щотижня' };
 const REPS = { daily: 'щодня', weekdays: 'у будні', weekly: 'щотижня' };
 // кольори папок = токени стилю C (у даних hex, малюються CSS-змінні, див. docs.js PALETTE_C)
 const ACCENTS = PALETTE_C.map(x => x[0]);
 // accent і font зафіксовані (акцент і шрифт задаються в globals.css); поля лишаються в даних для сумісності із синхронізацією, але ігноруються.
-const UI0 = { theme: 'dark', accent: '#0a84ff', font: 'sf', lang: 'uk', newPerDay: NEW_PER_DAY };
-// 4 розділи (стиль C): [ключ вкладки, підпис, іконка]. Колишні «Календар» і «Задачі» — види «Місяць» і «Усі» всередині Плану.
-const TABS = [['today', 'План', 'plan'], ['folders', 'Матеріали', 'mat'], ['cards', 'Навчання', 'cards'], ['ai', 'Помічник', 'ai1']];
-const VIEWS = [['day', 'День'], ['month', 'Місяць'], ['all', 'Усі']];
+// theme: 'auto' — як у системі (для нових користувачів; збережений вибір не змінюється)
+const UI0 = { theme: 'auto', accent: '#0a84ff', font: 'sf', lang: 'uk', newPerDay: NEW_PER_DAY };
+// 5 розділів («Папір», main-screens-structure §1): [ключ вкладки, підпис, іконка]. «Сьогодні» — окремо від «План · День».
+// iPad: рейка з першими чотирма, «Помічник» унизу рейки відкриває панель; телефон: таб-бар з усіма п'ятьма. Налаштування — за аватаром.
+const TABS = [['today', 'Сьогодні', 'today'], ['plan', 'План', 'plan'], ['folders', 'Матеріали', 'mat'], ['cards', 'Навчання', 'study'], ['ai', 'Помічник', 'ai']];
+const VIEWS = [['day', 'День'], ['week', 'Тиждень'], ['month', 'Місяць'], ['all', 'Усі']];
 const PV_KEY = 'helper-planview';
 const ICONS = {
-  plan: <><rect x="4" y="5" width="16" height="15" rx="3" /><path d="M8 3v4M16 3v4M4 10h16" /></>,
-  mat: <><path d="M6 3h9l3 3v15H6z" /><path d="M9 11h6M9 15h6" /></>,
+  plan: <><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" /><path d="M8 3v4M16 3v4M3.5 10h17M7.5 14h1.5M11.2 14h1.5M15 14h1.5M7.5 17.3h1.5M11.2 17.3h1.5" /></>,
+  mat: <path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2.2 2.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />,
+  study: <><rect x="2.5" y="7" width="14" height="14" rx="2.5" /><path d="M7 3h11.5A2.5 2.5 0 0 1 21 5.5V17" /></>,
   ai1: <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" />,
   plus: <path d="M12 5v14M5 12h14" />,
   chevL: <path d="M15 6l-6 6 6 6" />,
   chevR: <path d="M9 6l6 6-6 6" />,
   chevD: <path d="M6 9l6 6 6-6" />,
-  today: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  today: <><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" /><path d="M8 3v4M16 3v4M3.5 10h17" /><circle cx="12" cy="15.2" r="1.7" fill="currentColor" stroke="none" /></>,
   cal: <><rect x="3" y="4" width="18" height="17" rx="3" /><path d="M3 9h18M8 2v4M16 2v4M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01" /></>,
   tasks: <><path d="M9 6h12M9 12h12M9 18h12" /><path d="M3.5 6l1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2" /></>,
   notes: <><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 13h7M9 17h5" /></>,
   cards: <><rect x="3" y="7" width="14" height="12" rx="2" /><path d="M7 4h12a2 2 0 0 1 2 2v10" /></>,
-  ai: <><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" /><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z" /></>,
+  ai: <><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M19 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" /></>,
   folders: <><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></>,
   send: <path d="M12 19V5M5 12l7-7 7 7" />,
   image: <><rect x="3" y="4" width="18" height="16" rx="3" /><circle cx="9" cy="10" r="1.6" /><path d="M21 16l-5-5-8 8" /></>,
@@ -56,7 +63,7 @@ const ICONS = {
 };
 // чекбокс задачі: видимий квадрат 22px, зона натискання — label 44×44 (WCAG 2.5.8, HIG 44 pt)
 const Ck = ({ checked, onChange, label }) => <label className="ck"><input type="checkbox" checked={!!checked} onChange={onChange} aria-label={label} /></label>;
-const Icon = ({ n, s = 24 }) => <svg viewBox="0 0 24 24" width={s} height={s} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[n]}</svg>;
+const Icon = ({ n, s = 24 }) => <svg viewBox="0 0 24 24" width={s} height={s} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[n]}</svg>;
 
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
@@ -92,7 +99,7 @@ function layoutDay(blocks, evs, startMin) {
 }
 
 function applyActions(acts, st) {
-  let items = [...st.items], cap = [...st.cap], start = st.start, cards = [...st.cards], notes = [...(st.notes || [])], folders = [...(st.folders || [])], docOps = [], n = 0, k = 0;
+  let items = [...st.items], cap = [...st.cap], start = st.start, day = normDay(st.day), cards = [...st.cards], notes = [...(st.notes || [])], folders = [...(st.folders || [])], docOps = [], n = 0, k = 0;
   const nid = () => Date.now() + (k++);
   const today = ymd(new Date());
   const resolveF = v => {
@@ -105,7 +112,7 @@ function applyActions(acts, st) {
     const aid = Number(a.id);
     if (a.type === 'add_task' && a.t) {
       const rep = normRep(a.repeat), due = isDate(a.due) ? a.due : (rep !== 'none' ? today : '');
-      items.push({ id: nid(), kind: 'task', t: String(a.t), area: normArea(a.area), h: Number(a.h) > 0 ? Number(a.h) : 1, due, time: '', pri: Number(a.pri) === 2 ? 2 : 1, note: '', repeat: rep, until: normUntil(a.until, rep, due), folder: resolveF(a.folder), done: false }); n++;
+      items.push({ id: nid(), kind: 'task', t: String(a.t), area: normArea(a.area), h: Number(a.h) > 0 ? Number(a.h) : 1, due, time: isTime(a.time) && due ? a.time : '', pri: Number(a.pri) === 2 ? 2 : 1, note: '', repeat: rep, until: normUntil(a.until, rep, due), folder: resolveF(a.folder), done: false }); n++;
     } else if (a.type === 'add_event' && a.t && isDate(a.date)) {
       const rep = normRep(a.repeat);
       items.push({ id: nid(), kind: 'event', t: String(a.t), area: normArea(a.area), h: Number(a.h) > 0 ? Number(a.h) : 1, due: a.date, time: isTime(a.time) ? a.time : '09:00', pri: 1, note: '', repeat: rep, until: normUntil(a.until, rep, a.date), folder: resolveF(a.folder), done: false }); n++;
@@ -135,9 +142,11 @@ function applyActions(acts, st) {
       const l = items.length; items = items.filter(i => i.id !== aid); if (items.length < l) n++;
     } else if (a.type === 'set_capacity') {
       const d = Number(a.day), h = Number(a.h);
-      if (d >= 0 && d <= 6 && h >= 0) { cap[d] = h; n++; }
+      // «Максимум навчання» дня (модель ємності); старий cap теж оновлюємо — для старих версій на інших пристроях
+      if (d >= 0 && d <= 6 && h >= 0) { cap[d] = h; day = { ...day, studyMax: day.studyMax.map((v, i) => (i === d ? h : v)) }; n++; }
     } else if (a.type === 'set_start') {
-      const h = Number(a.hour); if (h >= 0 && h <= 23) { start = h; n++; }
+      // початок активних годин для всіх днів
+      const h = Number(a.hour); if (h >= 0 && h <= 23) { start = h; day = { ...day, dayWin: day.dayWin.map(w => ({ ...w, s: pad(h) + ':00' })) }; n++; }
     } else if (a.type === 'add_note' && a.text) {
       notes.unshift({ id: nid(), text: String(a.text), upd: Date.now(), folder: resolveF(a.folder) }); n++;
     } else if (a.type === 'create_folder' && a.name) {
@@ -159,7 +168,7 @@ function applyActions(acts, st) {
       items.push({ id: nid(), kind: 'event', exam: true, t: String(a.t).slice(0, 80), area: 'study', h: Number(a.h) > 0 ? Number(a.h) : 2, due: a.date, time: isTime(a.time) ? a.time : '', pri: 2, note: a.note ? String(a.note) : '', repeat: 'none', folder: resolveF(a.folder), done: false }); n++;
     }
   }
-  return { st: { items, cap, start, cards, notes, folders }, n, docOps };
+  return { st: { items, cap, start, day, cards, notes, folders }, n, docOps };
 }
 
 const clean = raw => String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
@@ -190,7 +199,7 @@ async function callAIx(body, signal) {
     r = await fetch('/api/chat', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-pass': localStorage.getItem('helper-pass') || '' }, body: JSON.stringify({ ...body, lang: getLang() }) });
   } catch (e) { if (e && e.name === 'AbortError') throw e; const err = new Error(tr("Немає зв’язку із сервером.")); err.code = 0; err.detail = String(e && e.message || e); throw err; }
   const d = await r.json().catch(() => ({}));
-  if (r.status === 401) { const err = new Error(tr("Введіть пароль у налаштуваннях (шестерня вгорі) і повторіть запит.")); err.code = 401; throw err; }
+  if (r.status === 401) { const err = new Error(tr("Потрібен пароль доступу до ШІ. Його вводять у Налаштуваннях.")); err.code = 401; throw err; }
   if (!d.text) {
     // сервер віддає людський текст у error, технічні подробиці — у detail (лише для консолі)
     if (d.detail) console.warn('[ШІ]', d.detail);
@@ -210,6 +219,7 @@ function Rich({ text }) {
 }
 // Навчання: колір смуги набору (стабільний за назвою) — з токенів категорій
 const DECKC = ['var(--c-study)', 'var(--accent-tx)', 'var(--c-home)', 'var(--c-personal)', 'var(--c-health)', 'var(--c-work)'];
+// колір набору: якщо є папка з такою самою назвою — колір папки (аудит №6), інакше стабільний за назвою
 const deckCol = name => { let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) | 0; return DECKC[Math.abs(h) % DECKC.length]; };
 const QN = [5, 10, 15, 20, 25, 30];
 const relDate = ts => {
@@ -223,6 +233,10 @@ export default function Home() {
   const [items, setItems] = useState([]);
   const [cap, setCap] = useState([3, 2, 2, 2, 2, 2, 3]);
   const [start, setStart] = useState(17);
+  // «Мій день» (plan.js normDay): активні години, максимум навчання, перерва навколо подій, разові зміни дня
+  const [day, setDayS] = useState(() => normDay(null));
+  const setDay = v => setDayS(d => normDay(typeof v === 'function' ? v(d) : v));
+  const [newIds, setNewIds] = useState(() => new Set()); // щойно додані задачі: підсвітка рядка 2 с
   const [cards, setCards] = useState([]);
   const [notes, setNotes] = useState([]);
   const [tests, setTests] = useState([]);
@@ -247,7 +261,16 @@ export default function Home() {
   const [f, setF] = useState(EMPTY);
   const [allSel, setAllSel] = useState(null); // «Усі» на iPad: вибраний запис і його форма
   const [af, setAfS] = useState(null);
-  const [setSec, setSetSec] = useState('gen'); // Налаштування на iPad: поточний розділ
+  const [setSec, setSetSec] = useState('day');
+  const [pf, setPf] = useState(null);
+  const [phOpen, setPhOpen] = useState(false); // Налаштування на телефоні: false — список розділів, true — екран розділу setSec
+  // підписка на розклад за посиланням (iCal): { url, last, n, err, errAt } — ЛИШЕ на цьому пристрої (особисте посилання з токеном):
+  // не в синхронізації (sync-core) і не в резервній копії (backup.js) — ключ окремий від helper-next
+  const [ics, setIcsS] = useState({});
+  const [icsBusy, setIcsBusy] = useState(false);
+  const [icsDraft, setIcsDraft] = useState('');
+  const [icsOff, setIcsOff] = useState(false); // підтвердження «Відключити»
+  const [icsV, setIcsV] = useState(null); // імпортована подія, відкрита в деталі (id) // форма «Нова пара» (Налаштування → Розклад пар) // Налаштування на iPad: поточний розділ
   // клавіатура (ipad-interactions 5): шпаргалка ⌘/, вимикач однолітерних скорочень; keyRef — обробник з актуальним станом
   const [kbOpen, setKbOpen] = useState(false);
   const [oneKeys, setOneKeysS] = useState(true);
@@ -274,6 +297,7 @@ export default function Home() {
   const [ced, setCed] = useState(null);
   const [dkDel, setDkDel] = useState(false);
   const [tbusy, setTbusy] = useState(false);
+  const [testOpen, setTestOpen] = useState(false); // лист «Новий тест» (Навчання)
   const [tmsg, setTmsg] = useState('');
   const [tview, setTview] = useState(null);
   const [xbusy, setXbusy] = useState({}); // «Поясни»: { 'testId:i': 'busy' | 'err' }
@@ -300,7 +324,8 @@ export default function Home() {
   const [docMeta, setDocMeta] = useState([]); // легкі метадані документів (для банера, тесту із зошита)
   const [moreAll, setMoreAll] = useState(false); // «Ще на сьогодні» на вузьких екранах: перші 3 або всі
   const [mvId, setMvId] = useState(null); // «Перенести» відкрито для задачі id
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
+  const [migr, setMigr] = useState(false); // одноразовий рядок після міграції налаштувань
   const taRef = useRef(null);
   const stRef = useRef(null);
   const sheetPrev = useRef(null);
@@ -310,10 +335,15 @@ export default function Home() {
     try {
       const s = JSON.parse(localStorage.getItem(nsKey('helper-next')) || '{}');
       if (s.items) setItems(s.items); if (s.cap) setCap(s.cap); setChats(migrateChats(s)); if (s.chatCur) setChatCur(s.chatCur); if (s.aiLast) setLastMat(s.aiLast);
-      if (s.start) setStart(s.start); if (s.cards) setCards(s.cards); if (s.notes) setNotes(s.notes); if (s.tests) setTests(s.tests); { const sm = getSyncMeta(); setSy(x => ({ ...x, on: !!sm.on, last: sm.last || 0 })); } if (s.folders) setFolders(s.folders.map(f => ({ parent: '', ...f }))); if (s.ui) setUi({ ...UI0, ...s.ui });
+      if (s.start) setStart(s.start);
+      // міграція cap → studyMax, start → dayWin (один раз; старі поля лишаються для старих версій застосунку)
+      if (s.day) setDayS(normDay(s.day)); else { setDayS(migrateDay(s.cap, s.start)); if ((s.items || []).length) setMigr(true); }
+      if (s.cards) setCards(s.cards); if (s.notes) setNotes(s.notes); if (s.tests) setTests(s.tests); { const sm = getSyncMeta(); setSy(x => ({ ...x, on: !!sm.on, last: sm.last || 0 })); } if (s.folders) setFolders(s.folders.map(f => ({ parent: '', ...f }))); if (s.ui) setUi({ ...UI0, ...s.ui });
     } catch (e) {}
-    try { const v = localStorage.getItem(PV_KEY); if (VIEWS.some(([k]) => k === v)) setPv(v); } catch (e) {}
+    // вид Плану запам'ятовується; перший запуск: iPad альбом → Тиждень, телефон і портрет → День (структура §3.1, гіпотеза H2)
+    try { const v = localStorage.getItem(PV_KEY); if (VIEWS.some(([k]) => k === v)) setPv(v); else setPv(window.innerWidth >= 1024 && window.innerWidth > window.innerHeight ? 'week' : 'day'); } catch (e) {}
     setBkm(getBkMeta());
+    try { setIcsS(JSON.parse(localStorage.getItem(nsKey('helper-ics')) || '{}') || {}); } catch (e) {}
     setReady(true);
   }, []);
   // метадані документів: для банера «дані лише на цьому пристрої» і вибору зошита в «Новий тест»
@@ -340,7 +370,9 @@ export default function Home() {
   }, []);
   // вікно «Нова подія» зі слоту закрили (створено або скасовано) — призрак зникає
   useEffect(() => { if (!sheet) { setGhost(g => (g && g.st === 'opening' ? null : g)); slotNew.current = false; } }, [sheet]);
-  useEffect(() => { if (!toast || toast.hold) return; const tm = setTimeout(() => setToast(null), 8000); return () => clearTimeout(tm); }, [toast]);
+  useEffect(() => { if (!toast || toast.hold) return; const tm = setTimeout(() => setToast(null), toast.long ? 10000 : 8000); return () => clearTimeout(tm); }, [toast]);
+  // одноразово після міграції cap → studyMax: пояснення нової моделі з переходом у «Мій день»
+  useEffect(() => { if (ready && migr) { setMigr(false); setToast({ text: tr("План тепер рахує вільний час з ваших активних годин і подій. Перевірте «Мій день»."), long: true, act: { label: tr("Відкрити"), fn: () => { setSetSec('day'); setPhOpen(true); setTab('set'); } } }); } }, [ready, migr]);
   // тост озвучується через постійну live-область (a11y #15); hold змінює об'єкт, але не текст — повторно не озвучуємо
   useEffect(() => { if (toast && toast.text) announce(toast.text + (toast.undo ? '. ' + tr("Можна скасувати") : '')); }, [toast && toast.text]);
   // ===== Шари .nv (редактор, сесія, тест, нотатка) — a11y #1–#4 =====
@@ -355,7 +387,9 @@ export default function Home() {
     const FOC = 'button:not([disabled]), [href], input:not([type="hidden"]), textarea:not([hidden]), select, [tabindex]:not([tabindex="-1"])';
     let layer = null;
     const sync = () => {
-      const l = document.querySelector('.nv');
+      // A1: шар — редактор/сесія (.nv) або, якщо його немає, найвищий лист .ov (aria-modal має бути справжнім: фон inert)
+      const ovs = document.querySelectorAll('.ov');
+      const l = document.querySelector('.nv') || (ovs.length ? ovs[ovs.length - 1] : null);
       for (const el of [document.querySelector('.region'), document.querySelector('nav.nav'), document.querySelector('.wrap > .me')]) {
         if (!el) continue; if (l && !el.hasAttribute('inert')) el.setAttribute('inert', ''); else if (!l && el.hasAttribute('inert')) el.removeAttribute('inert');
       }
@@ -367,7 +401,7 @@ export default function Home() {
         // після кадру: клас ed-open (ховає фон під редактором) знімається в cleanup ефекту редактора, уже після зміни DOM
         setTimeout(() => {
           const a = document.activeElement;
-          if (document.querySelector('.nv') || (a && a !== document.body && document.contains(a))) return;
+          if (document.querySelector('.nv, .ov') || (a && a !== document.body && document.contains(a))) return;
           const r = lastOut.current;
           const t = r && document.contains(r) && r.offsetParent !== null ? r : document.querySelector('.region .rv-go') || document.querySelector('.region h1');
           if (t) { if (!t.matches(FOC)) t.setAttribute('tabindex', '-1'); t.focus({ preventScroll: true }); }
@@ -381,7 +415,7 @@ export default function Home() {
   }, []);
   // лінія «зараз» на шкалі дня: перемальовувати раз на хвилину
   useEffect(() => { const iv = setInterval(() => setTick(x => x + 1), 60000); return () => clearInterval(iv); }, []);
-  useEffect(() => { if (ready) { try { localStorage.setItem(nsKey('helper-next'), JSON.stringify({ items, cap, chats: chats.slice(0, 50), chatCur, aiLast: lastMat, start, cards, notes, tests, folders, ui })); } catch (e) {} } }, [items, cap, chats, chatCur, lastMat, start, cards, notes, tests, folders, ui, ready]);
+  useEffect(() => { if (ready) { try { localStorage.setItem(nsKey('helper-next'), JSON.stringify({ items, cap, chats: chats.slice(0, 50), chatCur, aiLast: lastMat, start, day, cards, notes, tests, folders, ui })); } catch (e) {} } }, [items, cap, chats, chatCur, lastMat, start, day, cards, notes, tests, folders, ui, ready]);
   useEffect(() => {
     if (!ready) return;
     const r = document.documentElement;
@@ -397,8 +431,11 @@ export default function Home() {
       if (p && typeof p.focus === 'function' && document.contains(p)) p.focus();
     };
   }, [sheet]);
-  const plan = useMemo(() => makePlan(items, cap), [items, cap]);
-  stRef.current = { items, cap, start, cards, notes, folders, tests, ui };
+  // план перераховується при кожній зміні та щохвилини (tick): незапочатковані блоки «їдуть» уперед із часом
+  const plan = useMemo(() => makePlan(items, day, new Date()), [items, day, tick]);
+  const icsRef = useRef(null);
+  useEffect(() => { if (ready && ics.url && (!ics.last || Date.now() - ics.last > 6 * 3600e3) && icsRef.current) icsRef.current(ics.url, true); }, [ready]);
+  stRef.current = { items, cap, start, day, cards, notes, folders, tests, ui };
   const syncing = useRef(false);
   const switchAcc = id => { setActiveId(id); window.location.reload(); };
   const enterAcc = async () => {
@@ -410,7 +447,7 @@ export default function Home() {
   };
   const applySync = ns => {
     stRef.current = { ...stRef.current, ...ns };
-    setItems(ns.items); setNotes(ns.notes); setFolders(ns.folders); setCards(ns.cards); setTests(ns.tests); setCap(ns.cap); setStart(ns.start); setUi(ns.ui);
+    setItems(ns.items); setNotes(ns.notes); setFolders(ns.folders); setCards(ns.cards); setTests(ns.tests); setCap(ns.cap); setStart(ns.start); if (ns.day) setDayS(normDay(ns.day)); setUi(ns.ui);
   };
   const syncErr = e => (e.code === 401 ? tr("Невірний пароль") : e.code === 503 ? tr("Сервер синхронізації не налаштований. Див. інструкцію.") : (e.message || 'Error'));
   const runSync = async () => {
@@ -437,7 +474,7 @@ export default function Home() {
     const iv = setInterval(kick, 60000);
     return () => { clearTimeout(tm); clearInterval(iv); document.removeEventListener('visibilitychange', kick); window.removeEventListener('online', kick); window.removeEventListener('docs-changed', later); };
   }, [ready, sy.on]);
-  useEffect(() => { if (!ready || !sy.on) return; const tm = setTimeout(() => runSync(), 4000); return () => clearTimeout(tm); }, [items, notes, folders, cards, tests, cap, start, ui, ready, sy.on]);
+  useEffect(() => { if (!ready || !sy.on) return; const tm = setTimeout(() => runSync(), 4000); return () => clearTimeout(tm); }, [items, notes, folders, cards, tests, cap, start, day, ui, ready, sy.on]);
   useEffect(() => {
     if (nview == null || !ntext.trim()) return;
     setNotes(p => p.some(n => n.id === nview)
@@ -459,8 +496,51 @@ export default function Home() {
   const now = new Date();
   const today = ymd(now);
   const selDate = sel || today;
-  const applySt = st => { setItems(st.items); setCap(st.cap); setStart(st.start); setCards(st.cards); setNotes(st.notes); if (st.folders) setFolders(st.folders); };
+  const applySt = st => { setItems(st.items); setCap(st.cap); setStart(st.start); if (st.day) setDayS(normDay(st.day)); setCards(st.cards); setNotes(st.notes); if (st.folders) setFolders(st.folders); };
   const closeSheet = () => setSheet(null);
+  // ===== Підписка на розклад (iCal) =====
+  const saveIcs = v => { setIcsS(v); try { if (v && v.url) localStorage.setItem(nsKey('helper-ics'), JSON.stringify(v)); else localStorage.removeItem(nsKey('helper-ics')); } catch (e) {} };
+  const icsNorm = raw => { let u = String(raw || '').trim(); if (/^webcals?:\/\//i.test(u)) u = 'https://' + u.replace(/^webcals?:\/\//i, ''); try { const x = new URL(u); return x.protocol === 'https:' ? x.toString() : null; } catch (e) { return null; } };
+  const icsRefresh = async (url, silent) => {
+    if (!url || icsBusy) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) { if (!silent) saveIcs({ ...ics, url, err: 'offline', errAt: Date.now() }); return false; }
+    setIcsBusy(true);
+    try {
+      const r = await fetch('/api/ics', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-pass': localStorage.getItem('helper-pass') || '' }, body: JSON.stringify({ url }) });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); const e = new Error(j.error || 'net'); e.code = j.error || (r.status === 401 ? 'pass' : 'net'); throw e; }
+      const from = new Date(); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - 7);
+      const to = new Date(from); to.setDate(to.getDate() + 128); // −7 … +120 днів
+      const inst = expandICS(parseICS(await r.text()), from, to);
+      const last = new Date(to); last.setDate(last.getDate() - 1);
+      setItems(its => mergeICS(its, inst, ymd(from), ymd(last)).items);
+      saveIcs({ url, last: Date.now(), n: inst.length, err: '' });
+      setIcsBusy(false); return true;
+    } catch (e) {
+      const code = e && e.code ? e.code : e && e.message === 'not-ics' ? 'notics' : 'net';
+      if (ics.url === url || ics.url) saveIcs({ ...ics, url: ics.url || '', err: code, errAt: Date.now() }); else setIcsS(x => ({ ...x, err: code, errAt: Date.now() }));
+      setIcsBusy(false); return false;
+    }
+  };
+  icsRef.current = icsRefresh;
+  const icsConnect = async () => {
+    const u = icsNorm(icsDraft);
+    if (!u) { setIcsS(x => ({ ...x, err: /^http:\/\//i.test(icsDraft.trim()) ? 'https' : 'url', errAt: Date.now() })); return; }
+    const prev = ics;
+    setIcsS({ url: '', err: '' });
+    // невдале підключення посилання не зберігає (лише показує помилку)
+    const ok = await icsRefresh(u, false);
+    if (ok) { setIcsDraft(''); setToast({ text: tr("Розклад підключено") }); } else if (prev.url) saveIcs({ ...prev });
+  };
+  const icsDisconnect = () => {
+    const prevItems = items, prevIcs = ics;
+    setItems(items.filter(i => i.src !== 'ical')); saveIcs({}); setIcsOff(false);
+    setToast({ text: tr("Підписку відключено, події з розкладу видалено"), undo: () => { setItems(prevItems); saveIcs(prevIcs); } });
+  };
+  const icsMask = u => { try { const x = new URL(u); return x.host + '/…' + (x.pathname + x.search).slice(-4).replace(/./g, '•'); } catch (e) { return '••••'; } };
+  const ICS_ERR = { https: "Потрібне посилання, що починається з https:// або webcal://.", url: "Це не схоже на посилання. Скопіюйте його повністю.", private: "Таке посилання не підтримується: календар має бути доступний з інтернету.", port: "Таке посилання не підтримується: календар має бути доступний з інтернету.",
+    dns: "Сервер календаря не знайдено. Перевірте посилання.", denied: "Доступ до календаря заборонено. Можливо, посилання застаріло — створіть нове.", notfound: "Календар за посиланням не знайдено. Можливо, посилання застаріло.", notics: "За посиланням не календар. Скопіюйте саме посилання iCal (.ics).",
+    size: "Календар завеликий (понад 2 МБ).", timeout: "Сервер календаря не відповів вчасно. Спробуйте пізніше.", offline: "Немає інтернету. Розклад оновиться, коли з’явиться зв’язок.", pass: "Потрібен пароль доступу. Його вводять у Налаштуваннях → Доступ до ШІ.", net: "Не вдалося завантажити календар. Спробуйте пізніше.", http: "Не вдалося завантажити календар. Спробуйте пізніше.", redirects: "Не вдалося завантажити календар. Спробуйте пізніше." };
+  const agoTxt = ts => { const m = Math.round((Date.now() - ts) / 60000); try { const rf = new Intl.RelativeTimeFormat(loc(), { numeric: 'auto' }); return m < 60 ? rf.format(-m, 'minute') : m < 1440 ? rf.format(-Math.round(m / 60), 'hour') : rf.format(-Math.round(m / 1440), 'day'); } catch (e) { return ''; } };
   const openNote = id => {
     if (id === 'new') { setNview(Date.now()); setNtext(''); setNfold(typeof fview === 'number' ? fview : ''); setFlow(true); }
     else { const n = notes.find(x => x.id === id); setNview(id); setNtext(n ? n.text : ''); setFlow(false); if (n && n.text.trim()) setLastMat({ k: 'note', id, title: n.text.trim().split('\n')[0].slice(0, 60) }); }
@@ -472,11 +552,11 @@ export default function Home() {
   const openNew = (expanded = true, kind) => { sheetPrev.current = document.activeElement; setF({ ...EMPTY, ...(kind ? { kind } : null), due: selDate !== today ? selDate : '', folder: tab === 'folders' && typeof fview === 'number' ? fview : '' }); setMore(expanded !== false); setSheet('new'); };
   const setPlanView = v => { setPv(v); try { localStorage.setItem(PV_KEY, v); } catch (e) {} };
   const goTab = k => {
-    if (k === tab) { if (k === 'today') setSel(''); if (k === 'folders') setFview(null); if (k === 'cards') setDeckV(null); return; }
+    if (k === tab) { if (k === 'plan') setSel(''); if (k === 'folders') setFview(null); if (k === 'cards') setDeckV(null); return; }
     setTab(k);
   };
   const formOf = i => ({ kind: isExam(i) ? 'exam' : i.kind || 'task', t: i.t, area: i.area, h: String(i.h), due: i.due || '', time: i.time || '', pri: i.pri || 1, note: i.note || '', repeat: i.repeat || 'none', until: i.until || '', folder: i.folder || '' });
-  const openEdit = i => { if (!i) return; sheetPrev.current = document.activeElement; setF(formOf(i)); setSheet(i.id); };
+  const openEdit = i => { if (!i) return; sheetPrev.current = document.activeElement; if (i.src === 'ical') { setIcsV(i.id); return; } setF(formOf(i)); setSheet(i.id); };
   // поля форми → запис (null, якщо форма невалідна); спільне для аркуша й деталі «Усі» на iPad
   const buildItem = fv => {
     if (!fv.t.trim()) return null;
@@ -527,7 +607,7 @@ export default function Home() {
   };
   // Матеріали → Навчання: «Зробити картки» відкриває Помічника з підставленою темою (наявний сценарій ШІ-карток),
   // «Скласти тест» — форму тесту: джерело = текстова нотатка з папки, якщо є, інакше тема = назва папки
-  const goNewTest = () => { setTimeout(() => { const el = document.getElementById('new-test'); if (el) { el.scrollIntoView({ block: 'start' }); el.focus({ preventScroll: true }); } }, 60); };
+  const goNewTest = () => { setTestOpen(true); setTimeout(() => { const el = document.getElementById('new-test'); if (el) { el.scrollIntoView({ block: 'start' }); el.focus({ preventScroll: true }); } }, 60); };
   const onStudy = (kind, fo) => {
     if (kind === 'cards') { toAI({ text: tr("Зроби картки за темою: ") + fo.name }); return; }
     const nt = notes.filter(n => n.folder === fo.id && n.text && n.text.trim()).sort((a, b) => (b.upd || 0) - (a.upd || 0))[0];
@@ -542,10 +622,11 @@ export default function Home() {
     const s0 = stRef.current;
     const next21days = Array.from({ length: 21 }, (_, k) => { const d = new Date(); d.setDate(d.getDate() + k); return ymd(d) + ' ' + DNF[d.getDay()]; });
     return {
-      today, weekday: DNF[now.getDay()], next21days, start: s0.start, capacityByWeekday: s0.cap,
+      today, weekday: DNF[now.getDay()], next21days, activeHoursByWeekday: normDay(s0.day).dayWin.map(w => w.s + '–' + w.e), studyMaxByWeekday: normDay(s0.day).studyMax,
       tasks: s0.items.filter(i => !isExam(i) && (isEv(i) || isRep(i) || !i.done) && !(isRep(i) && isDate(i.until) && i.until < today)).slice(-80).map(({ id, kind, t, area, h, due, time, repeat, pri, until }) => ({ id, kind: kind || 'task', t, area, h, due, time, repeat: repeat || 'none', ...(isRep({ repeat }) && isDate(until) ? { until } : {}), pri: pri || 1 })),
       // варіант B: години на навчання й справи по днях після віднімання подій (зайнятий час)
-      freeByDate: makePlan(s0.items, s0.cap).days.slice(0, 21).map(d => ({ date: d.date, hours: d.base, busyByEvents: d.busy, free: d.cap })),
+      // модель ємності: вільно у вікні дня (год), ліміт навчання й уже заплановане навчання (год)
+      freeByDate: makePlan(s0.items, s0.day, new Date()).days.slice(0, 21).map(d => ({ date: d.date, freeHours: r1(d.freeMin / 60), studyLimitHours: r1(d.limitMin / 60), studyPlannedHours: r1(d.studyMin / 60), load: d.load })),
       exams: s0.items.filter(i => isExam(i) && i.due >= today).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 10).map(i => {
         const fo = (s0.folders || []).find(x => x.id === i.folder);
         return { id: i.id, subject: i.t, date: i.due, time: i.time || '', daysLeft: daysTo(i.due, today), folder: fo ? fo.name : '', note: i.note || '' };
@@ -651,6 +732,14 @@ export default function Home() {
     setF({ ...EMPTY, kind: ev2 ? 'event' : 'task', t: a.t || '', area: a.area || 'study', h: String(a.h || ''), due: (ev2 ? a.date : a.due) || '', time: ev2 ? a.time || '' : '', repeat: a.repeat || 'none' });
     setPreview(null); setQa(''); setQaMsg(''); setMore(true); setSheet('new');
   };
+  // «Більше полів» зі швидкого додавання на «Сьогодні»: повна форма з розібраними полями
+  const openFromQuick = r => {
+    sheetPrev.current = document.activeElement;
+    if (!r) { openNew(true); return; }
+    setF({ ...EMPTY, kind: r.ev ? 'event' : 'task', t: r.t || '', area: r.area || 'study', h: String(r.h || ''), due: r.date || '', time: r.time || '', repeat: r.repeat || 'none', pri: r.pri || 1, folder: r.folder === '' || r.folder == null ? '' : r.folder });
+    setMore(true); setSheet('new');
+  };
+  const markNew = id => { setNewIds(x => new Set([...x, id])); setTimeout(() => setNewIds(x => { const n = new Set(x); n.delete(id); return n; }), 2000); };
   const confirmPreview = () => {
     const cur = stRef.current; const res = applyActions(preview.actions, cur);
     if (res.n) { setUndo(cur); applySt(res.st); }
@@ -663,7 +752,7 @@ export default function Home() {
     if (a.type === 'update_task') return tr("Змінити ") + nm(a.id);
     if (a.type === 'complete_task') return tr("Виконано: ") + nm(a.id);
     if (a.type === 'delete_task') return tr("Видалити ") + nm(a.id);
-    if (a.type === 'add_exam') return tr("Іспит") + ': ' + a.t + ', ' + (isDate(a.date) ? dm(a.date) : '?') + (isTime(a.time) ? tr(" о ") + a.time : '');
+    if (a.type === 'add_exam') return (examHasWord(a.t) ? '' : tr("Іспит") + ': ') + a.t + ', ' + (isDate(a.date) ? dm(a.date) : '?') + (isTime(a.time) ? tr(" о ") + a.time : '');
     if (a.type === 'add_note') return tr("Нотатка");
     if (a.type === 'add_cards') return tr("Картки: ") + ((a.cards || []).length);
     return tr("Зміна налаштувань");
@@ -699,7 +788,7 @@ export default function Home() {
       // src — звідки тест (для «Поясни»: той самий матеріал іде в контекст пояснення; для зошита — ті самі сторінки)
       const src = docSrc || (tcfg.src === 'mat' ? { k: 'note', id: Number(tcfg.mat) } : tcfg.src === 'deck' ? { k: 'deck', id: tcfg.deck } : { k: 'topic', topic: tcfg.topic.trim().slice(0, 200) });
       const t = { id: Date.now(), title: q.title || title, qs: q.questions, ans: {}, grades: {}, done: false, created: Date.now(), src };
-      setTests([t, ...tests]); setTview(t.id); setQi(0);
+      setTests([t, ...tests]); setTview(t.id); setQi(0); setTestOpen(false);
     } catch (e) { setTmsg(e.message); }
     setTbusy(false);
   }
@@ -760,19 +849,19 @@ export default function Home() {
 
   const exRow = i => (
     <button className="exr" key={'x' + i.id} onClick={() => setExV(i.id)}>
-      <span className="exr-i" aria-hidden="true"><Icon n="flag" s={18} /></span>
-      <span className="exr-b"><span className="exr-t">{tr("Іспит")}: {i.t}</span><span className="exr-m">{cap1(new Date(i.due + 'T00:00:00').toLocaleDateString(loc(), { weekday: 'short', day: 'numeric', month: 'short' }))}{i.time ? ', ' + i.time : ''} · {exWhen(i)}</span></span>
+      <span className="dia" role="img" aria-label={tr("іспит")} />
+      <span className="exr-b"><span className="exr-t">{examHasWord(i.t) ? i.t : tr("Іспит") + ': ' + i.t}</span><span className="exr-m">{cap1(new Date(i.due + 'T00:00:00').toLocaleDateString(loc(), { weekday: 'short', day: 'numeric', month: 'short' }))}{i.time ? ', ' + i.time : ''} · {exWhen(i)}</span></span>
       <Icon n="chevR" s={18} />
     </button>);
   // «Усі» на iPad l/xl — список + деталь: рядок вибирає запис замість аркуша правки
   const mdAll = pv === 'all' && win !== 'c' && (rc === 'l' || rc === 'xl');
-  const editRow = i => (mdAll ? pickAll(i) : openEdit(i));
+  const editRow = i => (mdAll && i.src !== 'ical' ? pickAll(i) : openEdit(i));
   const row = i => isExam(i) ? exRow(i) : (
     <div className={'it' + (i.done ? ' done' : '') + (mdAll && allSel === i.id ? ' it-on' : '')} key={i.id}>
-      {isEv(i) ? <span className="evd" /> : <Ck label={i.t} checked={isRep(i) ? (i.doneDates || []).includes(today) : !!i.done} onChange={() => tog(i.id, today)} />}
+      {isEv(i) ? <span className="evt num" aria-hidden="true">{i.time || '—'}</span> : <Ck label={i.t} checked={isRep(i) ? (i.doneDates || []).includes(today) : !!i.done} onChange={() => tog(i.id, today)} />}
       <div className="b" role="button" tabIndex={0} aria-current={mdAll && allSel === i.id ? 'true' : undefined} onClick={() => editRow(i)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); editRow(i); } }}><div className="t">{i.t}</div>
-        <div className="meta"><span className={'tag ' + i.area}>{tr(AREA[i.area])}</span>
-          {isEv(i) ? <span>{i.due && !isRep(i) ? dm(i.due) + ' ' : ''}{i.time}</span> : <span>{i.h} {tr(" год")}</span>}
+        <div className="meta"><span className="tcat"><span className={'tdot c-' + (AREA[i.area] ? i.area : 'personal')} aria-hidden="true" />{tr(AREA[i.area])}</span>
+          {isEv(i) ? <span className="num">{i.due && !isRep(i) ? dm(i.due) + ' ' : ''}{i.time}{Number(i.h) > 0 ? ' · ' + fmtDur(Number(i.h) * 60) : ''}{i.cancelled ? ' · ' + tr("скасовано") : ''}</span> : <span className="num">{fmtDur((Number(i.h) || 1) * 60)}</span>}
           {!isEv(i) && !isRep(i) && i.due && <span className={!i.done && i.due < today ? 'late' : ''}>{tr("до ")}{dm(i.due)}</span>}
           {isRep(i) && <span>{tr(REPS[i.repeat])}{isDate(i.until) ? (i.until < today ? ' · ' + tr("завершено") + ' ' + dm(i.until) : ' ' + tr("до ") + dm(i.until)) : ''}</span>}{i.pri === 2 && <span className="late">{tr("Важливо")}</span>}</div>
         {i.note && <div className="note">{i.note}</div>}</div>
@@ -803,6 +892,7 @@ export default function Home() {
   const revQ = srsQueue(cards, { now: nowTs, limit: newLim });
   const addCard = deck => { if (!cq.trim() || !ca.trim()) return false; const id = Date.now(); setCards([...cards, { id, deck, q: cq.trim(), a: ca.trim(), seq: id, ...newCardFields(id) }]); setCq(''); setCa(''); return true; };
   const deckName = d => d || tr("Без набору");
+  const deckColF = name => { const fo = folders.find(f => String(f.name).trim().toLowerCase() === String(name || '').trim().toLowerCase()); const k = fo ? colorKey(fo.color) : null; return k && SOLID[k] ? SOLID[k] : deckCol(name); };
   const decks = (() => {
     const m = new Map();
     for (const c of cards) { const k = c.deck || ''; if (!m.has(k)) m.set(k, { name: k, all: 0, learned: 0, left: 0 }); const o = m.get(k); o.all++; if (isLearned(c)) o.learned++; }
@@ -861,7 +951,7 @@ export default function Home() {
     ...dayTasksOn(d).filter(i => !(isRep(i) ? (i.doneDates || []).includes(d) : i.done)).map(i => ({ k: 'task', id: 't' + i.id, t: i.t, area: i.area }))
   ];
   const monthRaw = new Date(cy, cmo, 1).toLocaleDateString(loc(), { month: 'long', year: 'numeric' });
-  const monthName = monthRaw.charAt(0).toUpperCase() + monthRaw.slice(1); // «Листопад 2026 р.»: велика лише перша літера
+  const monthName = (monthRaw.charAt(0).toUpperCase() + monthRaw.slice(1)).replace(/\s*р\.$/, ''); // «Листопад 2026»: велика лише перша літера, без «р.» (макет)
   const tt = tests.find(t => t.id === tview);
   const ev = f.kind === 'event';
   const exm = f.kind === 'exam';
@@ -897,12 +987,13 @@ export default function Home() {
   const nowMin = now.getHours() * 60 + now.getMinutes();
   // для сьогодні шкала містить поточну годину (з 6:00 до 24:00), щоб лінія «зараз» була видна; уночі шкала не розтягується
   // порожня шкала: робочі години 8:00–22:00 (події поза ними розширюють шкалу як і раніше)
-  const tlH0 = Math.max(0, Math.min(tlItems.length ? start : 8, ...(isToday && now.getHours() >= 6 ? [now.getHours()] : []), ...tlItems.map(b => Math.floor(b.s / 60))));
+  const dayWinS = Math.floor(Number(String(day.dayWin[selObj.getDay()].s).slice(0, 2)));
+  const tlH0 = Math.max(0, Math.min(dayWinS, ...(isToday && now.getHours() >= 6 ? [now.getHours()] : []), ...tlItems.map(b => Math.floor(b.s / 60))));
   const tlH1 = Math.min(24, Math.max(22, tlH0 + 1, ...(isToday ? [now.getHours() + 1] : []), ...tlItems.map(b => Math.ceil(b.e / 60))));
   const showNow = isToday && nowMin >= tlH0 * 60 && nowMin <= tlH1 * 60;
   const hhPos = m => 'calc(var(--hh) * ' + ((m - tlH0 * 60) / 60).toFixed(4) + ')';
   const moreList = [
-    ...(dayPlan ? dayPlan.blocks : []).filter(b => !timedIds.has(b.id)).map(b => { const it = items.find(x => x.id === b.id) || {}; return { id: b.id, t: b.t, h: b.h, area: b.area, rep: !!b.rep, repeat: it.repeat, done: !!b.done, pri: it.pri || 1, due: it.due || '' }; }),
+    ...Object.values((dayPlan ? dayPlan.blocks : []).filter(b => !timedIds.has(b.id) && !b.fixed).reduce((m, b) => { m[b.id] = m[b.id] ? { ...m[b.id], h: m[b.id].h + b.h } : { ...b }; return m; }, {})).map(b => { const it = items.find(x => x.id === b.id) || {}; return { id: b.id, t: b.t, h: b.h, area: b.area, rep: !!b.rep, repeat: it.repeat, done: !!b.done, pri: it.pri || 1, due: it.due || '' }; }),
     ...oneOff.filter(i => i.done && i.doneAt === selDate && !timedIds.has(i.id)).map(i => ({ id: i.id, t: i.t, h: i.h, area: i.area, rep: false, done: true, pri: i.pri || 1, due: i.due || '' }))
   ];
   const moreH = moreList.filter(x => !x.done).reduce((s, x) => s + (Number(x.h) || 0), 0);
@@ -914,7 +1005,7 @@ export default function Home() {
   const dayExNT = exOn(selDate).filter(e => !isTime(e.time)); // іспити без часу — картка над шкалою
   const dayEmpty = !tlItems.length && !moreList.length && !dayExNT.length && !(isToday && (overdue.length || lateList.length));
   // варіант B: ємність дня мінус зайнятий подіями час
-  const dayFree = dayPlan ? { base: dayPlan.base, busy: dayPlan.busy, free: dayPlan.cap } : null;
+  
   const MORE_N = 3; // на телефоні й iPad-портреті «Ще на сьогодні» згорнуто до 3 рядків
   const moreClip = !moreAll && moreList.length > MORE_N + 1;
   const moreMeta = x => [r1(Number(x.h) || 0) + tr(" год"), x.pri === 2 ? tr("важлива") : '', x.rep && x.repeat ? tr(REPS[x.repeat]) : '', !x.rep && x.due && x.due !== selDate ? tr("до ") + dm(x.due) : ''].filter(Boolean).join(' · ');
@@ -923,7 +1014,8 @@ export default function Home() {
   const tomorrow = addD(today, 1);
   const weekEnd = addD(today, 6 - (now.getDay() + 6) % 7);
   const byWhen = (a, b) => ((a.due || '') + (a.time || '')).localeCompare((b.due || '') + (b.time || ''));
-  const recs = [...open, ...items.filter(i => isEv(i) && !isExam(i) && !isRep(i) && i.due >= today)].sort(byWhen);
+  // «Усі» — задачі й разові ручні події; уроки з розкладу (src:'ical') живуть у Плані, щоб не засипати список
+  const recs = [...open, ...items.filter(i => isEv(i) && !isExam(i) && !isRep(i) && i.src !== 'ical' && i.due >= today)].sort(byWhen);
   const allGroups = [
     [tr("Іспити"), exams],
     [tr("Прострочені"), recs.filter(i => i.due && i.due < today), true],
@@ -1019,7 +1111,7 @@ export default function Home() {
   // список скорочень за групами; у шпаргалці група поточного розділу (План) — першою
   const kbList = sheetMode => {
     const edOpen = sheetMode && typeof document !== 'undefined' && !!document.querySelector('.nv.ed');
-    const first = !sheetMode ? [] : edOpen ? ['ed', 'lasso'] : rev ? ['learn'] : tab === 'today' ? ['plan'] : tab === 'cards' ? ['learn'] : [];
+    const first = !sheetMode ? [] : edOpen ? ['ed', 'lasso'] : rev ? ['learn'] : tab === 'plan' ? ['plan'] : tab === 'cards' ? ['learn'] : [];
     const gs = [...first.map(k => SC_GROUPS.find(g => g[0] === k)).filter(Boolean), ...SC_GROUPS.filter(g => !first.includes(g[0]))];
     return <div className={'kbl' + (sheetMode ? ' two' : '')}>{gs.map(([g, n]) => <section key={g} className="kbg" aria-labelledby={'kbg-' + g + (sheetMode ? 's' : '')}>
       <h3 className="kbg-t" id={'kbg-' + g + (sheetMode ? 's' : '')}>{tr(n)}</h3>
@@ -1029,6 +1121,10 @@ export default function Home() {
   const closeKb = () => { setKbOpen(false); const p = kbPrev.current; kbPrev.current = null; if (p && document.contains(p) && p.focus) setTimeout(() => p.focus(), 0); };
   keyRef.current = e => {
     if (e.defaultPrevented || composing(e)) return;
+    // A3: скасування останньої дії з тосту з клавіатури (поза редактором і полями вводу; у редакторі ⌘Z — його власний undo)
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.code === 'KeyZ' && toast && toast.undo && !inField(e.target) && !document.querySelector('.nv.ed')) {
+      e.preventDefault(); const u = toast.undo; u(); setToast({ text: tr("@undo:Скасовано") }); return;
+    }
     if (kbOpen) { if (e.code === 'Escape' || ((e.metaKey || e.ctrlKey) && e.code === 'Slash')) { e.preventDefault(); closeKb(); } return; }
     const fld = inField(e.target), modal = document.querySelector('.ov, .popback, .mpop'), layer = document.querySelector('.nv');
     // «?» без модифікатора — теж шпаргалка (за e.key: на різних розкладках це різні клавіші)
@@ -1051,13 +1147,14 @@ export default function Home() {
       case 'settings': run(() => setTab('set')); return;
       case 'search': run(() => { if (tab !== 'folders') setTab('folders'); setTimeout(() => window.dispatchEvent(new CustomEvent('helper-cmd', { detail: 'search' })), tab !== 'folders' ? 120 : 0); }); return;
       case 'new':
-        if (tab === 'today') run(newEventNow);
+        if (tab === 'plan') run(newEventNow);
+        else if (tab === 'today') run(() => { const el = document.getElementById('qa-today'); if (el) el.focus(); });
         else if (tab === 'folders') run(() => window.dispatchEvent(new CustomEvent('helper-cmd', { detail: 'new' })));
         else if (tab === 'cards') run(() => { if (deckV && !deckV.isNew) { const el = document.getElementById('dk-q'); if (el) el.focus(); } else newDeck(); });
         return;
-      case 'prev': case 'next': if (tab !== 'today' || pv === 'all') return;
-        run(() => { const n = sc.id === 'next' ? 1 : -1; if (pv === 'month') setCalM(cm + n); else shiftDay(n); }); return;
-      case 'today': if (tab !== 'today' || pv === 'all') return; run(() => { setSel(''); setCalM(null); }); return;
+      case 'prev': case 'next': if (tab !== 'plan' || pv === 'all') return;
+        run(() => { const n = sc.id === 'next' ? 1 : -1; if (pv === 'month') setCalM(cm + n); else shiftDay(pv === 'week' ? 7 * n : n); }); return;
+      case 'today': if (tab !== 'plan' || pv === 'all') return; run(() => { setSel(''); setCalM(null); }); return;
       default:
     }
   };
@@ -1076,30 +1173,34 @@ export default function Home() {
 
   // ===== шапка Плану: заголовок, перемикач видів, навігація датами =====
   const curMonth = now.getFullYear() * 12 + now.getMonth();
+  // шапка Плану («Папір»): надзаголовок + заголовок, група дат ‹ Сьогодні ›, «+ Задача»; під ними segmented фіксованої ширини й позиції.
+  // У «Усі» група дат неактивна (не ховається), щоб розкладка не стрибала (аудит №8).
+  const wsD = weekStart(selDate), weD = addDay(wsD, 6);
+  const isoW = d0 => { const d = new Date(Date.UTC(d0.getFullYear(), d0.getMonth(), d0.getDate())); const k = d.getUTCDay() || 7; d.setUTCDate(d.getUTCDate() + 4 - k); const y0 = new Date(Date.UTC(d.getUTCFullYear(), 0, 1)); return Math.ceil(((d - y0) / 864e5 + 1) / 7); };
+  const fmtR = (d, long) => new Date(d + 'T00:00:00').toLocaleDateString(loc(), { day: 'numeric', month: long ? 'long' : 'short' }).replace('.', '');
+  // V-14: на телефоні — числовий формат «30.11 – 06.12» (без нестандартних скорочень місяців)
+  const weekTitle = win === 'c' ? dm(wsD) + ' – ' + dm(weD) : fmtR(wsD, true) + ' – ' + fmtR(weD, true);
+  const atNow = pv === 'month' ? cm === curMonth : pv === 'week' ? wsD === weekStart(today) : isToday;
+  const pvNav = n => { if (pv === 'month') setCalM(cm + n); else shiftDay(pv === 'week' ? 7 * n : n); };
+  const navL = pv === 'month' ? [tr("Попередній місяць"), tr("Наступний місяць")] : pv === 'week' ? [tr("Попередній тиждень"), tr("Наступний тиждень")] : [tr("Попередній день"), tr("Наступний день")];
   const planHead = (
-    <header className="ph">
-      <div className="ph-t">
-        {pv === 'day' && <><span className="date"><span className="phone-only">{dayShort}</span><span className="wide-only">{selObj.toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' })}</span></span><h1>{dayTitle}</h1></>}
-        {pv === 'month' && <><span className="date">{tr("План")}</span><h1>{monthName}</h1></>}
-        {pv === 'all' && <><span className="date">{tr("Відкритих задач: ")}{open.length}</span><h1>{tr("Усі задачі")}</h1></>}
+    <header className="ph2">
+      <div className="ph2-t">
+        <p className="date num">{pv === 'day' ? cap1(selObj.toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' })) : pv === 'week' ? tr("План") + ' · ' + tf("тиждень {n}", { n: isoW(new Date(wsD + 'T00:00:00')) }) : pv === 'month' ? tr("План") : tf("Відкритих задач: {n}", { n: open.length })}</p>
+        <h1>{pv === 'day' ? dayTitle : pv === 'week' ? weekTitle : pv === 'month' ? monthName : tr("Усі задачі")}</h1>
       </div>
-      <div className="views">
-        <div role="group" aria-label={tr("Вид плану")} style={{ display: 'flex', gap: 8 }}>
-          {VIEWS.map(([k, n]) => <button key={k} className="pill" aria-pressed={pv === k} onClick={() => setPlanView(k)}>{tr(n)}</button>)}
+      <div className="ph2-a">
+        <div className="dnav" role="group" aria-label={tr("Дати")}>
+          <button className="ibtn" disabled={pv === 'all'} onClick={() => pvNav(-1)} aria-label={navL[0]} title={navL[0]}><Icon n="chevL" s={20} /></button>
+          <button className="btn2 dnav-t" disabled={pv === 'all' || atNow} onClick={() => { setSel(''); setCalM(null); }}>{tr("Сьогодні")}</button>
+          <button className="ibtn" disabled={pv === 'all'} onClick={() => pvNav(1)} aria-label={navL[1]} title={navL[1]}><Icon n="chevR" s={20} /></button>
         </div>
-        {pv === 'day' && dayTotal > 0 && <span className="sum phone-only">{tr("Виконано")} {dayDone}{tr(" з ")}{dayTotal}</span>}
-        {pv === 'day' && <div className="dnav">
-          <button className="ibtn" onClick={() => shiftDay(-1)} aria-label={tr("Попередній день")} title={tr("Попередній день")}><Icon n="chevL" s={20} /></button>
-          {!isToday && <button className="pill today" onClick={() => setSel('')}>{tr("Сьогодні")}</button>}
-          <button className="ibtn" onClick={() => shiftDay(1)} aria-label={tr("Наступний день")} title={tr("Наступний день")}><Icon n="chevR" s={20} /></button>
-        </div>}
-        {pv === 'month' && <div className="dnav">
-          <button className="ibtn" onClick={() => setCalM(cm - 1)} aria-label={tr("Попередній місяць")} title={tr("Попередній місяць")}><Icon n="chevL" s={20} /></button>
-          {cm !== curMonth && <button className="pill today" onClick={() => { setCalM(null); }}>{tr("Сьогодні")}</button>}
-          <button className="ibtn" onClick={() => setCalM(cm + 1)} aria-label={tr("Наступний місяць")} title={tr("Наступний місяць")}><Icon n="chevR" s={20} /></button>
-        </div>}
+        {(pv === 'week' || pv === 'month') && <button className="btn2 ph2-add" onClick={() => { openNew(true, 'task'); setF(x => ({ ...x, due: selDate })); }}><Icon n="plus" s={18} /><span>{tr("Задача")}</span></button>}
+        {aiBtn}
       </div>
-      {aiBtn}
+      <div className="seg2" role="group" aria-label={tr("Вид плану")}>
+        {VIEWS.map(([k, n]) => <button key={k} aria-pressed={pv === k} onClick={() => setPlanView(k)}>{tr(n)}</button>)}
+      </div>
     </header>);
 
   // local: розібрано без ШІ (qparse.js) — та сама картка з позначкою й кнопкою «Змінити» (повна форма з підставленими полями)
@@ -1136,7 +1237,7 @@ export default function Home() {
       <div className={'it' + (i.done ? ' done' : '')}>
         <Ck label={i.t} checked={!!i.done} onChange={() => tog(i.id, today)} />
         <button className="b lr-b" onClick={() => openEdit(i)}><span className="t">{i.t}</span>
-          <span className="meta">{left != null ? <span>{tr("бракує")} ≈ {r1(left)} {tr(" год")}</span> : <span>{i.h} {tr(" год")}</span>}{i.due && <span className={i.due < today ? 'late' : ''}>{tr("до ")}{dm(i.due)}</span>}</span></button>
+          <span className="meta">{left != null ? <span>{tr("бракує")} ≈ {fmtDur(left * 60)}</span> : <span>{i.h} {tr(" год")}</span>}{i.due && <span className={i.due < today ? 'late' : ''}>{tr("до ")}{dm(i.due)}</span>}</span></button>
         <button className="btn2 sm lr-mv" aria-expanded={!!op} aria-controls={pid} onClick={() => setMvId(op ? null : { id: i.id, d: '' })}>{tr("Перенести")}</button>
       </div>
       {op && <div className="mvp" id={pid} role="group" aria-label={tr("Перенести") + ' «' + i.t + '»'}>
@@ -1149,7 +1250,7 @@ export default function Home() {
   };
 
   // ===== резервна копія =====
-  const bkState = () => ({ items, cap, start, cards, notes, tests, folders, chats: chats.slice(0, 50), chatCur, aiLast: lastMat, ui });
+  const bkState = () => ({ items, cap, start, day, cards, notes, tests, folders, chats: chats.slice(0, 50), chatCur, aiLast: lastMat, ui });
   const saveBackup = async () => {
     if (bkBusy) return;
     setBkBusy(true);
@@ -1179,7 +1280,7 @@ export default function Home() {
       const cur = { ...bkState(), chats };
       const { state: ns, added } = await applyBackup(bk.info.data, mode, cur);
       setItems(ns.items); setCards(ns.cards); setNotes(ns.notes); setTests(ns.tests); setFolders((ns.folders || []).map(f => ({ parent: '', ...f }))); setChats(ns.chats);
-      if (mode === 'replace') { if (Array.isArray(ns.cap)) setCap(ns.cap); if (ns.start != null) setStart(ns.start); setChatCur(ns.chatCur || null); setLastMat(ns.aiLast || null); if (ns.ui) setUi({ ...UI0, ...ns.ui }); }
+      if (mode === 'replace') { if (Array.isArray(ns.cap)) setCap(ns.cap); if (ns.start != null) setStart(ns.start); setDayS(ns.day ? normDay(ns.day) : migrateDay(ns.cap, ns.start)); setChatCur(ns.chatCur || null); setLastMat(ns.aiLast || null); if (ns.ui) setUi({ ...UI0, ...ns.ui }); }
       setUndo(null); setDocUndo([]);
       setBk({ step: 'done', mode, added });
     } catch (e) { console.error('[restore]', e); setBk({ step: 'error', msg: tr("Не вдалося відновити дані. Частину даних могло бути змінено — перевірте їх.") }); }
@@ -1192,148 +1293,35 @@ export default function Home() {
   const bkWhen = bkm.last ? new Date(bkm.last).toLocaleString(loc(), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 
   const syncCls = sy.state === 'error' ? ' err' : sy.on ? ' ok' : '';
+  void syncCls;
+  // копії не було > 14 днів (або ніколи) і синхронізація вимкнена — крапка на аватарі замість банера на «Сьогодні» (структура §2.1)
+  const bkStale = !sy.on && hasData && (!bkm.last || nowTs - bkm.last > 14 * 864e5);
+  const meDot = sy.state === 'error' ? 'err' : bkStale ? 'bk' : '';
   const syncTxt = sy.state === 'error' ? tr("Помилка синхронізації") : sy.on ? tr("Синхронізацію ввімкнено") : tr("Синхронізацію вимкнено");
   const acc = activeAccount();
   const meLetter = (acc && acc.name ? String(acc.name).trim().charAt(0).toUpperCase() : '') || tr("Я");
 
   return (
     <div className={'wrap' + (tab === 'ai' ? ' t-ai' : '')}>
-      <button className={'me' + syncCls + (tab === 'set' ? ' cur' : '')} onClick={() => setTab('set')} aria-label={tr("Налаштування") + '. ' + syncTxt} title={tr("Налаштування") + ' · ' + syncTxt} aria-current={tab === 'set' ? 'page' : undefined}>{meLetter}<i aria-hidden="true" /></button>
+      <button className={'me' + (meDot ? ' has-dot' : '') + (tab === 'set' ? ' cur' : '')} onClick={() => { if (meDot === 'bk') setSetSec('data'); setPhOpen(meDot === 'bk'); setTab('set'); }} aria-label={meDot === 'err' ? tr("Налаштування: помилка синхронізації") : meDot === 'bk' ? tr("Налаштування: давно не було копії") : tr("Налаштування") + '. ' + syncTxt} title={tr("Налаштування") + ' · ' + syncTxt} aria-current={tab === 'set' ? 'page' : undefined}>{meLetter}{meDot && <i aria-hidden="true" />}</button>
 
       {/* .region — область контенту між рейкою і панеллю Помічника: контейнер @container region (ipad-layout-spec 1.2, 3).
           Усе position:fixed (аркуші, шари .nv, FAB, тост, рейка) — поза нею. */}
-      <div className="region" ref={regRef}><div className="reg-in">
-      {tab === 'today' && <>
+      <main className="region" ref={regRef}><div className="reg-in">
+      {tab === 'today' && <Today items={items} setItems={setItems} plan={plan} cfg={day} setDay={setDay} now={now} folders={folders} wide={win !== 'c'}
+        revN={revQ.list.length} exams={exams} exWhen={exWhen} onEdit={openEdit} onExam={id => setExV(id)} onReview={() => startRev(null)}
+        onSettings={() => { setSetSec('day'); setPhOpen(true); setTab('set'); }} onFull={openFromQuick} setToast={setToast} newIds={newIds} markNew={markNew} />}
+      {tab === 'plan' && <>
         {planHead}
-        {nextExam && <button className={'exb' + (daysTo(nextExam.due, today) <= 7 ? ' soon' : '')} onClick={() => setExV(nextExam.id)}>
-          <span className="exb-i" aria-hidden="true"><Icon n="flag" s={18} /></span>
-          <span className="exb-t">{tr("Іспит")}: <b>{nextExam.t}</b> · {exWhen(nextExam)}</span>
-          <span className="exb-a">{tr("Деталі")}<Icon n="chevR" s={16} /></span>
-        </button>}
-        {quickInput('qa-main', false)}
-        {!sheet && (qaMsg || preview) && <div className="wide-only">{qaMsg && <div className="sub qmsg" role="status">{qaMsg}</div>}{previewCard(false)}</div>}
-        {showBk && <section className="bkb" aria-labelledby="bkb-t">
-          <div className="bkb-b"><h2 className="bkb-t" id="bkb-t">{tr("Дані зберігаються лише на цьому пристрої")}</h2>
-            <p className="bkb-s">{bkm.last ? tr("Остання копія") + ': ' + bkWhen + '. ' : ''}{tr("Збережіть резервну копію — з цього файлу можна все відновити.")}</p></div>
-          <div className="bkb-a"><button className="btn-a sm" onClick={saveBackup} disabled={bkBusy}>{bkBusy ? tr("Зберігаю…") : tr("Зберегти копію")}</button><button className="btn2 sm" onClick={bkLater}>{tr("Пізніше")}</button></div>
-        </section>}
-
-        {pv === 'day' && <>
-          {dayTotal > 0 && <p className="sum wide-only">{tr("Виконано")} {dayDone}{tr(" з ")}{dayTotal}{moreH > 0 ? ' · ' + tr("ще ≈") + ' ' + r1(moreH) + tr(" год") : ''}</p>}
-          {dayFree && selDate >= today && (dayFree.base > 0 || dayFree.busy > 0) && <p className="capl">
-            <span>{tr("Вільно для навчання")}: <b>≈ {r1(dayFree.free)} {tr(" год")}</b></span>
-            {dayFree.busy > 0 && <span className="capl-s">{r1(dayFree.base)} {tr(" год")} {tr("мінус події")} {r1(dayFree.busy)} {tr(" год")}</span>}
-          </p>}
-          {isToday && revQ.list.length > 0 && <button className="rvb" onClick={() => startRev(null)}>
-            <span className="rvb-i" aria-hidden="true"><Icon n="cards" s={18} /></span>
-            <span className="rvb-t">{tr("Повторити")} <b>{revQ.list.length} {plural(revQ.list.length, "картку", "картки", "карток")}</b></span>
-            <span className="rvb-a">{tr("Почати")}<Icon n="chevR" s={16} /></span>
-          </button>}
-          {dayExNT.map(exRow)}
-          {(() => {
-            const side = moreList.length > 0 || (isToday && overdue.length > 0) || lateList.length > 0;
-            return <div className={'dayg' + (side ? ' two' : '')}>
-              {side && <div className="dside">
-                {moreList.length > 0 && <section className="more-day" aria-labelledby="more-title">
-                  <div className="mh"><h2 className="mh-t" id="more-title">{isToday ? tr("Ще на сьогодні") : tr("Ще на цей день")}</h2>{moreH > 0 && <small>≈ {r1(moreH)} {tr(" год")}</small>}</div>
-                  <div className={'mlist' + (moreClip ? ' clip' : '')} id="more-list">{moreList.map((x, k) => (
-                    <div key={'m' + x.id} className={'mi' + (x.done ? ' done' : '') + (k >= MORE_N ? ' mx' : '')}>
-                      <Ck checked={x.done} onChange={() => tog(x.id, selDate)} label={x.t} />
-                      <button className="mbtn" onClick={() => openEdit(items.find(i => i.id === x.id))}><span className="mt">{x.t}</span><span className={'mm' + (x.pri === 2 && !x.done ? ' imp' : '')}>{moreMeta(x)}</span></button>
-                    </div>))}</div>
-                  {moreList.length > MORE_N + 1 && <button className="lnk mall" aria-expanded={!moreClip} aria-controls="more-list" onClick={() => setMoreAll(!moreAll)}>{moreClip ? tr("Показати всі") + ' (' + moreList.length + ')' : tr("Згорнути")}</button>}
-                </section>}
-                {isToday && overdue.length > 0 && <section className="card warn" aria-labelledby="ovd-t"><h2 className="sec" id="ovd-t">{tr("Прострочено")}</h2>{overdue.map(i => lateRow(i, null))}</section>}
-                {lateList.length > 0 && <section className="card amber" aria-labelledby="late-t"><h2 className="sec" id="late-t">{tr("Не вміщується в план")}</h2>
-                  <p className="hint late-h">{tr("Годин до терміну не вистачає. Перенесіть термін або позначте виконаним.")}</p>
-                  {lateList.map(l => lateRow(l.it, l.left))}</section>}
-              </div>}
-              <div className="daymain">
-                {dayEmpty && <div className="emptyday"><p>{selDate < today ? tr("Минулий день.") : tr("На цей день нічого немає.")}</p>
-                    {selDate >= today && <button className="btn2" onClick={() => toAI({ text: tr("Що мені краще зробити сьогодні і в якому порядку?"), send: true })}>{tr("Скласти план із ШІ")}</button>}</div>}
-                {/* шкала видна й у порожній день (там створення події найпотрібніше); на телефоні — як раніше, крім порожнього дня */}
-                {(tlItems.length > 0 || dayEmpty || win !== 'c') && <section className="tl" ref={tlRef} aria-label={tr("Шкала дня")} style={{ height: 'calc(var(--hh) * ' + (tlH1 - tlH0) + ' + 8px)' }}
-                    onPointerDown={tlDown} onPointerMove={tlMove} onPointerUp={tlUp} onPointerCancel={cancelPress} onPointerLeave={tlLeave}>
-                    {ghost && <div className={'tl-ghost ' + ghost.st + (selDate < today || (isToday && ghost.min + 30 <= nowMin) ? ' past' : '')} aria-hidden="true"
-                      style={{ top: hhPos(ghost.min), height: 'calc(var(--hh) * ' + (ghost.st === 'hover' ? 0.5 : Math.min(60, 1440 - ghost.min) / 60) + ' - 4px)' }}>
-                      <span>+ {hm(ghost.min)}{ghost.st !== 'hover' ? '–' + (ghost.min + 60 >= 1440 ? '24:00' : hm(ghost.min + 60)) : ''}</span></div>}
-                    {Array.from({ length: tlH1 - tlH0 + 1 }, (_, k) => <span key={k} className="tl-h" aria-hidden="true" style={{ top: 'calc(var(--hh) * ' + k + ')' }}>{pad((tlH0 + k) % 24 === 0 && k > 0 ? 24 : tlH0 + k)}:00</span>)}
-                    <div className="tl-g" aria-hidden="true" style={{ height: 'calc(var(--hh) * ' + (tlH1 - tlH0) + ' + 1px)' }} />
-                    {tlItems.map(b => {
-                      const st = { top: hhPos(b.s), height: 'max(44px, calc(var(--hh) * ' + ((b.e - b.s) / 60).toFixed(4) + ' - 4px))', left: 'calc(var(--tlx) + (100% - var(--tlx)) * ' + (b.col / b.n).toFixed(4) + ')', width: 'calc((100% - var(--tlx)) / ' + b.n + (b.n > 1 ? ' - 4px' : '') + ')' };
-                      const when = hm(b.s) + '–' + (b.e >= 1440 ? '24:00' : hm(b.e));
-                      const it = items.find(i => i.id === b.id);
-                      const ar = normArea(b.area);
-                      const short = b.e - b.s < 50;
-                      if (b.kind === 'exam') return <button key={'x' + b.id} className={'tlb ev ex' + (short ? ' short' : '')} style={st} onClick={() => setExV(b.id)}><span className="tlt"><Icon n="flag" s={14} /> {tr("Іспит")}: {b.t}</span><span className="tls">{when}</span></button>;
-                      return b.kind === 'event'
-                        ? <button key={'e' + b.id} className={'tlb ev c-' + ar + (short ? ' short' : '')} style={st} onClick={() => openEdit(it)}><span className="tlt">{b.t}</span><span className="tls">{when} · {tr(AREA[ar])}{b.rep ? tr(", повтор") : ''}</span></button>
-                        : <div key={'t' + b.id} className={'tlb tk c-' + ar + (b.done ? ' done' : '') + (short ? ' short' : '')} style={st}><Ck checked={!!b.done} onChange={() => tog(b.id, selDate)} label={b.t} /><button className="tlbtn" onClick={() => openEdit(it)}><span className="tlt">{b.t}</span><span className="tls">{when}</span></button></div>;
-                    })}
-                    {showNow && <div className="now" style={{ top: hhPos(nowMin) }}><span className="vh">{tr("Зараз")} {hm(nowMin)}</span></div>}
-                  </section>}
-              </div>
-            </div>;
-          })()}
-        </>}
-
-        {pv === 'month' && !wideCal && <div className="monthv">
-          <div className="cal">
-            {[tr("Пн"), tr("Вт"), tr("Ср"), tr("Чт"), tr("Пт"), tr("Сб"), tr("Нд")].map(w => <div className="cw" key={w} aria-hidden="true">{w}</div>)}
-            {cells.map((d, i) => d
-              ? <button key={i} className={'cd' + (d === today ? ' td' : '') + (d === selDate && d !== today ? ' sel' : '') + (hasEx(d) ? ' ex' : '')} aria-current={d === today ? 'date' : undefined}
-                  aria-label={new Date(d + 'T00:00:00').toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' }) + (hasEx(d) ? ', ' + tr("іспит") + ': ' + exOn(d).map(e => e.t).join(', ') : '') + (hasDot(d) ? ', ' + tr("є записи") : '')}
-                  onClick={() => { setSel(d === today ? '' : d); setPlanView('day'); }}>{+d.slice(8)}{hasEx(d) && <span className="exm" aria-hidden="true"><Icon n="flag" s={12} /></span>}{hasDot(d) && <i className="dot" aria-hidden="true" />}</button>
-              : <div key={i} />)}
-          </div>
-          <p className="sub" style={{ marginTop: 14 }}>{tr("Торкніться дня, щоб відкрити його план.")}</p>
-        </div>}
-
-        {/* iPad (вікно ≥768): назви подій у клітинці (m — 1, l — 2, xl — 3) + «+N», сьогодні — коло на числі, вибраний день — рамка;
-            тап вибирає день, список дня праворуч (xl) або знизу; «Відкрити день» / подвійний тап — перехід у «День» (ipad-layout-spec 5.2, I6) */}
-        {pv === 'month' && wideCal && <div className="monthv mw">
-          <div className="cal" role="group" aria-label={monthName}>
-            {[tr("Пн"), tr("Вт"), tr("Ср"), tr("Чт"), tr("Пт"), tr("Сб"), tr("Нд")].map(w => <div className="cw" key={w} aria-hidden="true">{w}</div>)}
-            {cells.map((d, i) => {
-              if (!d) return <div key={i} className="cd-pad" />;
-              const ents = dayEntries(d), on = d === selDate, n = Math.min(mCnt, ents.length);
-              const shown = ents.length > mCnt ? Math.max(0, mCnt - 1) : n; // «+N» займає останній рядок, щоб висота клітинки не росла
-              return <button key={i} className={'cd' + (d === today ? ' td' : '') + (on ? ' sel' : '') + (hasEx(d) ? ' ex' : '')} aria-current={d === today ? 'date' : undefined} aria-pressed={on}
-                aria-label={new Date(d + 'T00:00:00').toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' }) + (ents.length ? ': ' + ents.map(e => (e.k === 'exam' ? tr("іспит") + ': ' : '') + (e.time ? e.time + ' ' : '') + e.t).join(', ') : hasDot(d) ? ', ' + tr("є записи") : '')}
-                onClick={() => setSel(d === today ? '' : d)} onDoubleClick={() => { setSel(d === today ? '' : d); setPlanView('day'); }}>
-                <span className="cd-top"><span className="cd-n">{+d.slice(8)}</span>{hasEx(d) && <span className="exm" aria-hidden="true"><Icon n="flag" s={12} /></span>}</span>
-                {mCnt === 0 && hasDot(d) && <i className="dot" aria-hidden="true" />}
-                {ents.slice(0, shown).map(e => e.k === 'task'
-                  ? <span key={e.id} className="cd-tk" aria-hidden="true"><i className={'sq ' + e.area} /><span>{e.t}</span></span>
-                  : <span key={e.id} className={'cd-ev ' + (e.k === 'exam' ? 'exam' : e.area)} aria-hidden="true">{e.time && <b>{e.time}</b>}<span>{e.t}</span></span>)}
-                {mCnt > 0 && ents.length > shown && <span className="cd-more" aria-hidden="true">+{ents.length - shown}</span>}
-              </button>;
-            })}
-          </div>
-          {(() => {
-            const evs = evOn(selDate), exs = exOn(selDate), tks = dayTasksOn(selDate);
-            const nEv = evs.length + exs.length;
-            const sum = [nEv ? nEv + ' ' + plural(nEv, "подія", "події", "подій") : '', tks.length ? tks.length + ' ' + plural(tks.length, "задача", "задачі", "задач") : ''].filter(Boolean).join(' · ');
-            return <section className="agd" aria-labelledby="agd-t">
-              <div className="agd-h">
-                <div className="agd-tt"><h2 id="agd-t">{cap1(selObj.toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>{sum && <p className="agd-s">{sum}</p>}</div>
-                <button className="btn2" onClick={() => setPlanView('day')}>{tr("Відкрити день")}</button>
-              </div>
-              {!nEv && !tks.length ? <div className="agd-e"><p>{tr("На цей день нічого немає")}</p><button className="btn2" onClick={() => openNew(true, 'event')}><Icon n="plus" s={18} />{tr("Додати подію")}</button></div>
-                : <ul className="agd-l">
-                  {exs.map(e => <li key={'x' + e.id}><button className="agr" onClick={() => setExV(e.id)}>
-                    <span className="agr-tm">{e.time || '—'}</span><i className="agr-bar exam" aria-hidden="true" />
-                    <span className="agr-b"><span className="agr-n"><Icon n="flag" s={14} /> {tr("Іспит")}: {e.t}</span><span className="agr-m">{exWhen(e)}</span></span></button></li>)}
-                  {evs.map(e => <li key={'e' + e.id}><button className="agr" onClick={() => openEdit(e)}>
-                    <span className="agr-tm">{e.time || '—'}</span><i className={'agr-bar ' + e.area} aria-hidden="true" />
-                    <span className="agr-b"><span className="agr-n">{e.t}</span><span className="agr-m">{tr(AREA[e.area])}{Number(e.h) ? ' · ' + r1(Number(e.h)) + tr(" год") : ''}{isRep(e) ? ' · ' + tr(REPS[e.repeat]) : ''}</span></span></button></li>)}
-                  {tks.map(i => { const dn = isRep(i) ? (i.doneDates || []).includes(selDate) : !!i.done; return <li key={'t' + i.id} className={'agt' + (dn ? ' done' : '')}>
-                    <Ck label={i.t} checked={dn} onChange={() => tog(i.id, selDate)} />
-                    <button className="agr" onClick={() => openEdit(i)}><span className="agr-b"><span className="agr-n">{i.t}</span><span className="agr-m">{tr(AREA[i.area])}{i.time ? ' · ' + i.time : ''}</span></span></button></li>; })}
-                </ul>}
-            </section>; })()}
-        </div>}
-
+        {pv === 'day' && <Today mode="plan" date={selDate} items={items} setItems={setItems} plan={plan} cfg={day} setDay={setDay} now={now} folders={folders} wide={win !== 'c'}
+          revN={0} exams={exams} exWhen={exWhen} onEdit={openEdit} onExam={id => setExV(id)} onReview={() => startRev(null)} onSettings={() => { setSetSec('day'); setPhOpen(true); setTab('set'); }}
+          onFull={openFromQuick} setToast={setToast} newIds={newIds} markNew={markNew} onSlot={(d0, m) => openEventAt(d0, m, true)} />}
+        {pv === 'week' && <WeekView items={items} plan={plan} cfg={day} now={now} sel={selDate} grid={rc === 'l' || rc === 'xl'} narrow={rc === 'l'} onEdit={openEdit}
+          onDay={(d0, stay) => { setSel(d0 === today ? '' : d0); if (!stay) setPlanView('day'); }} onAddPairs={() => { setSetSec('pairs'); setPhOpen(true); setTab('set'); }} />}
+        {pv === 'month' && <MonthView items={items} plan={plan} now={now} cm={cm} sel={selDate} setSel={d0 => setSel(d0 === today ? '' : d0)} side={rc === 'xl'}
+          onDay={d0 => { setSel(d0 === today ? '' : d0); setPlanView('day'); }} onEdit={openEdit} setItems={setItems} setToast={setToast}
+          onAdd={d0 => { openNew(true, 'task'); setF(x => ({ ...x, due: d0 })); }} />}
+        {pv === 'all' && <div className="all-qa"><QuickAdd items={items} setItems={setItems} folders={folders} today={today} defDate="" setToast={setToast} onFull={openFromQuick} markNew={markNew} /></div>}
         {pv === 'all' && (() => {
           const lst = <>
             {!recs.length && !repList.length && !exams.length && <div className="card"><div className="empty">{tr("Відкритих задач немає.")}</div></div>}
@@ -1356,7 +1344,7 @@ export default function Home() {
                   if (gone) setToast({ text: tr("Видалено") + ': ' + gone.t, undo: () => setItems(its => (its.some(x => x.id === gone.id) ? its : [...its, gone])) });
                   setTimeout(() => { const r2 = [...document.querySelectorAll(RS)], t = r2[Math.min(idx, r2.length - 1)]; if (t) t.focus(); else { const h = document.querySelector('.region h1'); if (h) { h.setAttribute('tabindex', '-1'); h.focus(); } } }, 0);
                 }}>{tr("Видалити")}</button></div>
-              </> : <p className="md-e">{tr("Виберіть задачу зліва")}</p>}
+              </> : <div className="md-e"><Icon n="tasks" s={28} /><p className="md-e-t">{tr("Виберіть задачу зліва")}</p><p className="hint">{tr("Тут можна змінити назву, термін, тривалість і повтор. Нову задачу додайте полем угорі.")}</p></div>}
             </section>
           </div>;
         })()}
@@ -1370,8 +1358,7 @@ export default function Home() {
         onAsk={askFromEditor} aiCall={callAIx} aiOn={aiOpen && win !== 'c'} onAiClose={() => setAiOpen(false)} aiBtn={aiBtn} openReq={openReq} onOpenReqDone={() => setOpenReq(null)} onOpened={m => { setLastMat(m); setEdDoc(m); }} onEdClose={() => setEdDoc(null)} />}
 
       {tab === 'cards' && !deckV && (() => {
-        const testsList = idp => tests.length > 0 && <section className="lsec" aria-labelledby={idp + '-h'}>
-          <h2 className="lsh-t" id={idp + '-h'}>{tr("Останні тести")}</h2>
+        const testsList = idp => tests.length > 0 && <section className="lsec" aria-label={tr("Останні тести")}>
           {tests.map(t => { const pct = t.done && t.qs.length ? Math.round(tScore(t) / t.qs.length * 100) : null; return (
             <div className="tsr" key={t.id}>
               <button className="tsr-o" onClick={() => { setTview(t.id); setQi(0); setTmsg(''); }}>
@@ -1387,39 +1374,51 @@ export default function Home() {
           ['deck', tr("З набору карток"), !decks.length ? tr("Карток ще немає") : tcfg.deck != null && decks.some(d => d.name === tcfg.deck) ? deckName(tcfg.deck) : tr("Оберіть набір"), decks.length > 0]
         ];
         const n = Number(tcfg.n) || 10;
-        return <><header className="lh lh-top"><h1>{tr("Навчання")}</h1>{aiBtn}</header>
-        <div className="lrn">
+        // «Навчання» (структура §4, макет study-ipad): повторення сьогодні → іспити ≤ 14 днів → набори; «Новий тест» — лист
+        const exSoon = exams.filter(e => { const k = daysTo(e.due, today); return k >= 0 && k <= 14; });
+        const tomorrowN = (() => { const t1 = new Date(nowTs); t1.setHours(0, 0, 0, 0); t1.setDate(t1.getDate() + 2); return Math.max(0, srsQueue(cards, { now: t1.getTime() - 1, limit: newLim }).list.length); })();
+        const exDeck = e => { const fo = folders.find(x => x.id === e.folder); return fo ? decks.find(d => d.name && d.name.toLowerCase().includes(fo.name.toLowerCase().slice(0, 6))) || null : null; };
+        return <><header className="lh lh-top lh2"><div><p className="date num">{tfp(decks.length, ["{n} набір", "{n} набори", "{n} наборів"])} · {nCards(cards.length)}</p><h1>{tr("Навчання")}</h1></div>
+          <div className="lh-a"><button className="btn2" onClick={newDeck}><Icon n="plus" s={18} />{tr("Набір")}</button><button className="btn2" onClick={() => setTestOpen(true)}>{tr("Новий тест")}</button></div>{aiBtn}</header>
+        <div className="lrn lrn2">
           <div className="lrn-l">
-            <section className="rv" aria-labelledby="rv-h">
-              {revQ.list.length ? <>
-                <h2 className="rv-l" id="rv-h">{tr("Сьогодні повторити")}</h2>
-                <div className="rv-n">{nCards(revQ.list.length)}</div>
-                {revQ.nNew > 0 && <p className="rv-p">{tr("з них нових")}: {revQ.nNew}</p>}
-                <button className="btn-a rv-go" onClick={() => startRev(null)}>{tr("Почати повторення")}</button>
-              </> : <>
-                <h2 className="rv-l" id="rv-h">{cards.length ? tr("На сьогодні все.") : tr("Карток ще немає")}</h2>
-                <p className="rv-p">{cards.length ? (nextStr(nextUp(cards, { now: nowTs, limit: newLim })) || tr("Додайте нові картки в набір або зробіть їх із помилок у тесті.")) : tr("Створіть набір вручну або попросіть Помічника зробити картки за темою.")}</p>
-                {(() => { const ah = srsQueue(cards, { now: nowTs, limit: newLim, ahead: true }).list.length; return ah > 0 ? <button className="btn-a rv-go full" onClick={() => startRev(null)}>{tr("Продовжити вивчення")} · {ah}</button> : <button className="btn2 rv-go" onClick={newDeck}>{tr("Новий набір")}</button>; })()}
-              </>}
+            {revQ.list.length ? <section className="rv2 card" aria-labelledby="rv-h">
+              <h2 className="tlbl" id="rv-h">{tr("Сьогодні повторити")}</h2>
+              <p className="rv2-n"><b className="num">{revQ.list.length}</b><span>{plural(revQ.list.length, "картка", "картки", "карток")}</span></p>
+              <p className="rv-p">{[revQ.nNew ? tf(plural(revQ.nNew, "{a} нова", "{a} нові", "{a} нових"), { a: revQ.nNew }) : "", revQ.list.length - revQ.nNew ? tf("{b} на повтор", { b: revQ.list.length - revQ.nNew }) : ""].filter(Boolean).join(" · ")}</p>
+              <button className="btn-a rv-go full" onClick={() => startRev(null)}>{tr("Почати повторення")}</button>
             </section>
+              : <section className="rv2 one" aria-labelledby="rv-h"><h2 className="vh" id="rv-h">{tr("Сьогодні повторити")}</h2>
+                <p className="rv2-one">{cards.length ? tr("На сьогодні все повторено") + (tomorrowN ? ' · ' + tfp(tomorrowN, ["Завтра: {n} картка", "Завтра: {n} картки", "Завтра: {n} карток"]) : '') : tr("Наборів карток ще немає")}</p>
+                {(() => { const ah = srsQueue(cards, { now: nowTs, limit: newLim, ahead: true }).list.length; return ah > 0 ? <button className="btn2" onClick={() => startRev(null)}>{tr("Продовжити вивчення")} · {ah}</button> : null; })()}
+              </section>}
+            {exSoon.length > 0 && <section className="lsec" aria-labelledby="exs-h">
+              <h2 className="tlbl lsec-h" id="exs-h">{tr("Іспити найближчим часом")}</h2>
+              {exSoon.map(e => { const k = daysTo(e.due, today), dk = exDeck(e); return <button key={e.id} className="exr2" onClick={() => setExV(e.id)}>
+                <span className="exr2-b"><span className="exr2-t"><span className="dia" role="img" aria-label={tr("іспит")} /><span className="exr2-n">{examName(e.t)}</span><span className="exr2-w">{k === 0 ? tr("сьогодні") : k === 1 ? tr("завтра") : tfp(k, ["через {n} день", "через {n} дні", "через {n} днів"])}</span></span>
+                  {dk && <span className="exr2-m">{tf("набір «{name}» · вивчено {pct} %", { name: deckName(dk.name), pct: dk.all ? Math.round(dk.learned / dk.all * 100) : 0 })}</span>}</span><Icon n="chevR" s={18} /></button>; })}
+            </section>}
             <section className="lsec" aria-labelledby="dk-h">
-              <div className="lsh"><h2 className="lsh-t" id="dk-h">{tr("Набори карток")}</h2>{decks.length > 0 && <button className="lnk" onClick={newDeck}>{tr("Новий набір")}</button>}</div>
+              <h2 className="tlbl lsec-h" id="dk-h">{tr("Набори карток")}</h2>
               {decks.map(d => (
-                <button className="dkr" key={'d:' + d.name} onClick={() => openDeck(d.name)}>
-                  <span className="dkr-bar" style={{ background: deckCol(d.name) }} aria-hidden="true" />
-                  <span className="dkr-b"><span className="dkr-n">{deckName(d.name)}</span><span className="dkr-m">{tr("вивчено")} {d.learned}{tr(" з ")}{d.all}</span></span>
-                  {d.left > 0 && <span className="dkr-c">{d.left}<span className="vh"> {tr("до повторення")}</span></span>}
+                <button className="dkr dkr2" key={'d:' + d.name} onClick={() => openDeck(d.name)}>
+                  <span className="dkr-b"><span className="dkr-n"><i className="dkr-dot" style={{ background: deckColF(d.name) }} aria-hidden="true" />{deckName(d.name)}</span>
+                    <span className="dkr-m num">{d.left > 0 ? tr("до повторення") + ' ' + d.left + ' · ' : ''}{tr("вивчено")} {d.all ? Math.round(d.learned / d.all * 100) : 0} %</span></span>
+                  <Icon n="chevR" s={18} />
                 </button>))}
-              {!decks.length && <p className="sub">{tr("Наборів ще немає.")}</p>}
+              {!decks.length && <><p className="sub">{tr("Наборів карток ще немає")}</p><p className="hint">{tr("Зробіть картки з папки предмета або створіть набір вручну.")}</p></>}
             </section>
-            <div className="wide-only">{testsList('tl-w')}</div>
           </div>
-
-          <div className="lrn-r">
-            <section className="tf" id="new-test" tabIndex={-1} aria-labelledby="tf-h">
-              <h2 className="lsh-t phone-only" aria-hidden="true">{tr("Тести")}</h2>
+          <div className="lrn-r"><section className="card tsc" aria-labelledby="tsc-h">
+            <div className="tsc-hd"><h2 className="disp t3" id="tsc-h">{tr("Останні тести")}</h2><button className="btn2" onClick={() => setTestOpen(true)}>{tr("Новий тест")}</button></div>
+            {tests.length ? testsList('tl-w') : <div className="tsc-e"><p className="rv2-one">{tr("Тестів ще немає")}</p><p className="hint">{tr("Помічник складе питання з вашої нотатки, набору карток або теми.")}</p></div>}
+          </section></div>
+        </div>
+        {testOpen && typeof document !== 'undefined' && document.getElementById('layers') && createPortal(<div className="ov ovt" onClick={() => setTestOpen(false)} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setTestOpen(false); } }}><div className="sheet fsh wide tfs" role="dialog" aria-modal="true" aria-labelledby="tf-h" onClick={e => e.stopPropagation()}>
+            <div className="shd"><h2 id="tf-h">{tr("Новий тест")}</h2><button className="ibtn" autoFocus onClick={() => setTestOpen(false)} aria-label={tr("Закрити")}><Icon n="close" s={20} /></button></div>
+            <section className="tf" id="new-test" tabIndex={-1} aria-label={tr("Новий тест")}>
               <div className="tf-card">
-                <div className="tf-hd"><h2 className="tf-t" id="tf-h">{tr("Новий тест")}</h2><p className="hint wide-only">{tr("Помічник складе питання з вашої нотатки, набору карток або теми")}</p></div>
+                <p className="hint">{tr("Помічник складе питання з вашої нотатки, набору карток або теми")}</p>
                 <div className="fld">
                   <span className="flab" id="tf-src">{tr("Звідки питання")}</span>
                   <div className="srcs" role="group" aria-labelledby="tf-src">
@@ -1455,10 +1454,7 @@ export default function Home() {
                 </div>
                 {tmsg && <p className="sub" role="status" style={{ margin: 0 }}>{tmsg}</p>}
               </div>
-            </section>
-            <div className="phone-only">{testsList('tl-p')}</div>
-          </div>
-        </div></>;
+            </section></div></div>, document.getElementById('layers'))}</>;
       })()}
 
       {tab === 'cards' && deckV && (() => {
@@ -1518,31 +1514,119 @@ export default function Home() {
           <label className="flab" htmlFor="acc-pass" style={{ display: 'block', marginTop: 12 }}>{tr("Пароль акаунта (від 6 символів)")}</label>
           <input id="acc-pass" type="password" style={{ marginTop: 6 }} autoComplete="current-password" value={acf.pass} aria-invalid={acf.err && acf.errF === 'pass' ? true : undefined} aria-describedby={acf.err ? 'acc-err' : undefined} onChange={e => setAcf({ ...acf, pass: e.target.value })} />
           {acf.err && <div className="sub" id="acc-err" role="alert" style={{ color: 'var(--wn)', marginTop: 8 }}>{acf.err}</div>}
-          <button className="btn" style={{ marginTop: 12 }} onClick={enterAcc} disabled={acf.busy}>{acf.busy ? tr("Зачекайте…") : tr("Увійти або створити")}</button>
+          <button className="btn2" style={{ marginTop: 12 }} onClick={enterAcc} disabled={acf.busy}>{acf.busy ? tr("Зачекайте…") : tr("Увійти або створити")}</button>
           <div className="sub" style={{ marginTop: 10 }}>{tr("Той самий акаунт на іншому пристрої: введіть те саме ім’я та пароль.")}</div></div>;
         const cSync = <div className="card"><div className="sec">{tr("Синхронізація")}</div>
           <div className="sub" style={{ marginBottom: 10 }}>{sy.on ? tr("Увімкнено") : tr("Вимкнено")}{sy.last ? ', ' + tr("остання синхронізація") + ': ' + new Date(sy.last).toLocaleString(loc(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</div>
           {sy.msg && <div className="sub" role="alert" style={{ color: 'var(--wn)', marginBottom: 10 }}>{sy.msg}</div>}
-          <button className="btn" onClick={() => { if (sy.on) runSync(); else toggleSync(); }} disabled={sy.state === 'syncing'}>{sy.state === 'syncing' ? tr("Синхронізую…") : tr("Синхронізувати зараз")}</button>
+          <button className="btn2" onClick={() => { if (sy.on) runSync(); else toggleSync(); }} disabled={sy.state === 'syncing'}>{sy.state === 'syncing' ? tr("Синхронізую…") : tr("Синхронізувати зараз")}</button>
           <button className={'tg' + (sy.on ? ' on' : '')} aria-pressed={sy.on} onClick={toggleSync}><span>{tr("Автосинхронізація")}</span><b>{sy.on ? '✓' : ''}</b></button></div>;
         /* резервна копія: один JSON-файл (записи, картки, тести, папки, нотатки, розмови, налаштування, документи зі сторінками) */
-        const cData = <section className="card bkc" aria-labelledby="bk-h"><h2 className="sec" id="bk-h">{tr("Дані")}</h2>
-          <p className="sub" style={{ margin: '0 0 4px' }}>{bkm.last ? tr("Остання копія") + ': ' + bkWhen : tr("Резервних копій ще не було.")}</p>
+        // «Дані»: резервна копія + нагадування (синхронізація вимкнена і копії > 14 днів — та сама умова, що й крапка на аватарі)
+        const bkAgo = bkm.last ? (() => { const dd = Math.round((nowTs - bkm.last) / 864e5); try { return new Intl.RelativeTimeFormat(loc(), { numeric: 'auto' }).format(-dd, 'day'); } catch (e) { return bkWhen; } })() : '';
+        const bkDays = bkm.last ? Math.floor((nowTs - bkm.last) / 864e5) : 0;
+        const cData = <section className="card bkc" aria-labelledby="bk-h"><p className="sec" id="bk-h">{tr("Дані")}</p>
+          <p className="sub" style={{ margin: '0 0 4px' }}>{bkm.last ? tf("Остання копія: {ago}", { ago: bkAgo }) : tr("Резервних копій ще не було.")}</p>
+          {bkStale && <p className="bk-rem" role="note">{bkm.last ? tfp(bkDays, ["Копії не було вже {n} день. Збережіть файл, щоб нічого не втратити, якщо з пристроєм щось станеться.", "Копії не було вже {n} дні. Збережіть файл, щоб нічого не втратити, якщо з пристроєм щось станеться.", "Копії не було вже {n} днів. Збережіть файл, щоб нічого не втратити, якщо з пристроєм щось станеться."]) : tr("Збережіть резервну копію — з цього файлу можна все відновити.")}</p>}
           <p className="hint" style={{ margin: '0 0 12px' }}>{sy.on ? tr("Синхронізацію ввімкнено, але копія не завадить: файл можна зберегти в iCloud Drive, Google Drive або на комп’ютер.") : tr("Дані зберігаються лише на цьому пристрої. Копія — файл, з якого можна все відновити на цьому або іншому пристрої.")}</p>
-          <div className="bkc-a"><button className="btn-a" onClick={saveBackup} disabled={bkBusy}>{bkBusy ? tr("Зберігаю…") : tr("Зберегти резервну копію")}</button>
+          <div className="bkc-a"><button className="btn-a" onClick={saveBackup} disabled={bkBusy}>{bkBusy ? tr("Зберігаю…") : tr("Зберегти копію")}</button>
             <button className="btn2" onClick={() => { sheetPrev.current = document.activeElement; const el = document.getElementById('bk-file'); if (el) el.click(); }}>{tr("Відновити з копії")}</button>
             <input id="bk-file" type="file" accept="application/json,.json" className="hidefile" tabIndex={-1} aria-hidden="true" onChange={e => { pickBackup(e.target.files && e.target.files[0]); e.target.value = ''; }} /></div>
-        </section>;
+          {sy.state === 'error' && <p className="hint err" role="alert" style={{ marginTop: 12 }}>{tf("Не вдалося синхронізувати: {reason}", { reason: sy.msg || '' })}</p>}
+          <p className="hint" style={{ marginTop: 12 }}>{tr("Посилання на підписку розкладу в копію не входить і не синхронізується: на іншому пристрої його треба вставити ще раз. Самі уроки з розкладу в копії є.")}</p>
+        </section>;
         const cTheme = <div className="card"><div className="sec">{tr("Тема")}</div><div className="seg" role="group" aria-label={tr("Тема")}>{[['dark', tr("Темна")], ['light', tr("Світла")], ['auto', tr("Авто")]].map(([k, n]) => <button key={k} className={ui.theme === k ? 'on' : ''} aria-pressed={ui.theme === k} onClick={() => setUi({ ...ui, theme: k })}>{n}</button>)}</div></div>;
-        /* варіант B: налаштування говорять про навчання; події з часом віднімаються від цих годин (plan.js) */
-        const cStart = <div className="card"><label className="sec" htmlFor="set-start">{tr("О котрій зазвичай починаєте навчання")}</label>
-          <input id="set-start" type="number" min="0" max="23" value={start} aria-describedby="set-start-h" onChange={e => setStart(Math.min(23, Math.max(0, parseInt(e.target.value) || 0)))} />
-          <p className="hint" id="set-start-h" style={{ marginTop: 8 }}>{tr("Година від 0 до 23. З неї План розставляє задачі на шкалі дня.")}</p></div>;
-        const cCap = <div className="card"><h2 className="sec" id="set-cap">{tr("Годин на навчання й справи на день")}</h2>
-          <p className="hint" id="set-cap-h" style={{ margin: '0 0 6px' }}>{tr("Події з часом віднімаються від цих годин автоматично.")}</p>
-          <div role="group" aria-labelledby="set-cap" aria-describedby="set-cap-h">
-          {[1, 2, 3, 4, 5, 6, 0].map(i => <div className="row" style={{ alignItems: 'center' }} key={i}><label htmlFor={'cap-' + i} style={{ width: 36 }}>{tr(DN[i])}</label>
-            <input id={'cap-' + i} type="number" min="0" max="16" step="0.5" value={cap[i]} onChange={e => setCap(cap.map((c, j) => j === i ? Math.max(0, parseFloat(e.target.value) || 0) : c))} /></div>)}</div></div>;
+        // «Мій день» (capacity-model §3.2, copy.md §5.1): будні / вихідні однаково, за потреби — окремо по днях
+        const okT = v => /^\d{2}:\d{2}$/.test(v);
+        const setWin = (ids, k, v) => { if (okT(v)) setDay(d => ({ ...d, dayWin: d.dayWin.map((w, j) => (ids.includes(j) ? { ...w, [k]: v } : w)) })); };
+        const setMax = (ids, v) => setDay(d => ({ ...d, studyMax: d.studyMax.map((m, j) => (ids.includes(j) ? Math.min(16, Math.max(0, Math.round((parseFloat(v) || 0) * 2) / 2)) : m)) }));
+        const WK = [1, 2, 3, 4, 5], WE = [6, 0];
+        const same = ids => ids.every(i => day.dayWin[i].s === day.dayWin[ids[0]].s && day.dayWin[i].e === day.dayWin[ids[0]].e && day.studyMax[i] === day.studyMax[ids[0]]);
+        const grpRow = (id, label, ids) => <fieldset className="dayg" key={id}><legend className="dayg-l">{label}{!same(ids) && <span className="hint"> · {tr("різні значення по днях")}</span>}</legend>
+          <div className="dayg-r">
+            <label className="dayg-f"><span>{tr("Від")}</span><input type="time" value={day.dayWin[ids[0]].s} onChange={e => setWin(ids, 's', e.target.value)} /></label>
+            <label className="dayg-f"><span>{tr("До")}</span><input type="time" value={day.dayWin[ids[0]].e} onChange={e => setWin(ids, 'e', e.target.value)} /></label>
+            <label className="dayg-f"><span>{tr("Максимум навчання")}</span><span className="fsuf"><input type="number" min="0" max="16" step="0.5" value={day.studyMax[ids[0]]} onChange={e => setMax(ids, e.target.value)} /><span>{tr(" год").trim()}</span></span></label>
+          </div></fieldset>;
+        const wdName = i => cap1(new Date(2026, 10, 29 + i).toLocaleDateString(loc(), { weekday: 'long' })); // 29.11.2026 — неділя
+        const pv0 = plan.days.find(x => x.d.getDay() >= 1 && x.d.getDay() <= 5 && x.busy.some(b => b.kind === 'event')) || plan.days[0];
+        const cDay = <div className="card dayc"><p className="sec" id="set-day">{tr("Мій день")}</p>
+          <p className="hint" style={{ margin: '0 0 10px' }}>{tr("Звідси План знає, коли у вас вільно і скільки навчання ставити на день.")}</p>
+          <h3 className="dayc-t">{tr("Активні години")}</h3>
+          <p className="hint" style={{ margin: '0 0 8px' }}>{tr("Лише в цей час План ставить задачі.")} {tr("Самостійне навчання поверх пар. Більше План не поставить. 0 — вихідний від навчання.")}</p>
+          {grpRow('wk', tr("Будні"), WK)}{grpRow('we', tr("Вихідні"), WE)}
+          <details className="dayd"><summary>{tr("Окремо по днях")}</summary>
+            {[1, 2, 3, 4, 5, 6, 0].map(i => <div className="dayc-r" key={i}><span className="dayc-d">{tr(DN[i])}</span>
+              <input type="time" aria-label={wdName(i) + ': ' + tr("Від")} value={day.dayWin[i].s} onChange={e => setWin([i], 's', e.target.value)} />
+              <input type="time" aria-label={wdName(i) + ': ' + tr("До")} value={day.dayWin[i].e} onChange={e => setWin([i], 'e', e.target.value)} />
+              <span className="fsuf"><input type="number" min="0" max="16" step="0.5" aria-label={wdName(i) + ': ' + tr("Максимум навчання")} value={day.studyMax[i]} onChange={e => setMax([i], e.target.value)} /><span>{tr(" год").trim()}</span></span>
+              <button className={'tg sm' + (day.studyMax[i] === 0 ? ' on' : '')} aria-pressed={day.studyMax[i] === 0} onClick={() => setMax([i], day.studyMax[i] === 0 ? 4 : 0)}><span>{tr("Вихідний від навчання")}</span><b>{day.studyMax[i] === 0 ? '✓' : ''}</b></button></div>)}
+          </details>
+          {pv0 && <p className="dayc-pv num">{tf("{weekday} з вашими парами: вільно {dur}", { weekday: cap1(pv0.d.toLocaleDateString(loc(), { weekday: 'long' })), dur: fmtDur(pv0.freeMin) })}</p>}
+          <label className="dayc-t" htmlFor="set-buf" style={{ display: 'block', marginTop: 16 }}>{tr("Перерва навколо подій")}</label>
+          <select id="set-buf" value={day.buffer} aria-describedby="set-buf-h" onChange={e => setDay(d => ({ ...d, buffer: Number(e.target.value) }))}>{[0, 10, 15, 30].map(v => <option key={v} value={v}>{v ? v + ' ' + tr("хв") : tr("Без перерви")}</option>)}</select>
+          <p className="hint" id="set-buf-h" style={{ marginTop: 8 }}>{tr("Час на дорогу й відпочинок до і після кожної події. Задачі сюди не ставляться.")}</p>
+          <label className="dayc-t" htmlFor="set-plen" style={{ display: 'block', marginTop: 16 }}>{tr("Тривалість пари")}</label>
+          <span className="fsuf"><input id="set-plen" type="number" min="15" max="240" step="5" value={day.pairLen} aria-describedby="set-plen-h" onChange={e => setDay(d => ({ ...d, pairLen: Math.min(240, Math.max(15, parseInt(e.target.value, 10) || 90)) }))} /><span>{tr("хв")}</span></span>
+          <p className="hint" id="set-plen-h" style={{ marginTop: 8 }}>{tr("Підставляється, коли ви додаєте пару. Для кожної можна змінити.")}</p></div>;
+        // «Розклад пар»: щотижневі події; одна форма створює подію на кожен обраний день тижня (main-screens-structure §2.7)
+        const pairs = items.filter(i => isEv(i) && !isExam(i) && i.repeat === 'weekly' && !(isDate(i.until) && i.until < today));
+        const pWd = i => new Date(i.due + 'T00:00:00').getDay();
+        const pf0 = () => ({ t: '', days: [], s: '08:30', len: day.pairLen, room: '', folder: '', until: day.semEnd || '' });
+        const pfOk = pf && pf.t.trim() && pf.days.length && /^\d{2}:\d{2}$/.test(pf.s);
+        const addPairs = () => {
+          if (!pfOk) return;
+          const ws0 = weekStart(today), base = Date.now(), add = pf.days.map((w, k) => ({ id: base + k, kind: 'event', t: pf.t.trim(), area: 'study', h: Math.round((Number(pf.len) || day.pairLen) / 60 * 100) / 100, due: addDay(ws0, (w + 6) % 7), time: pf.s, pri: 1, note: pf.room.trim(), repeat: 'weekly', until: isDate(pf.until) ? pf.until : '', folder: pf.folder === '' ? '' : Number(pf.folder), done: false }));
+          const ids = new Set(add.map(x => x.id));
+          setItems(its => [...its, ...add]);
+          if (isDate(pf.until) && pf.until !== day.semEnd) setDay(d => ({ ...d, semEnd: pf.until }));
+          setToast({ text: tf("Додано в розклад: {name}", { name: pf.t.trim() }), undo: () => setItems(its => its.filter(x => !ids.has(x.id))) });
+          setPf(null);
+        };
+        const delPair = it => { setItems(its => its.filter(x => x.id !== it.id)); setToast({ text: tr("Видалено") + ': ' + it.t, undo: () => setItems(its => [...its, it]) }); };
+        const cPairs = <div className="card prc"><p className="sec" id="set-pairs">{tr("Розклад пар")}</p>
+          {/* підписка на розклад за посиланням (iCal: WebUntis, Google Calendar, будь-який .ics) */}
+          <section className="prc-sub" aria-labelledby="ics-h"><h3 className="dayc-t" id="ics-h">{tr("Підписка за посиланням")}</h3>
+            {ics.url ? <>
+              <p className="ics-st num"><Icon n="sync" s={18} /><span><b>{icsMask(ics.url)}</b><br />{icsBusy ? tr("Оновлюю…") : ics.last ? tf("Оновлено {ago} · подій: {n}", { ago: agoTxt(ics.last), n: ics.n || 0 }) : tr("Ще не оновлювалось")}</span></p>
+              {ics.err && <p className="hint err" role="alert">{tr(ICS_ERR[ics.err] || ICS_ERR.net)}</p>}
+              {!icsOff ? <div className="row"><button className="btn2" disabled={icsBusy} onClick={() => icsRefresh(ics.url, false)}>{icsBusy ? tr("Оновлюю…") : tr("Оновити зараз")}</button><button className="btn2 wn" id="ics-off-btn" onClick={() => setIcsOff(true)}>{tr("Відключити")}</button></div>
+                : <div className="ics-off" role="group" aria-labelledby="ics-off-t"><p id="ics-off-t">{tfp(items.filter(i => i.src === 'ical').length, ["Відключити підписку? З плану буде видалено {n} подію з розкладу. Ручні пари й задачі лишаться.", "Відключити підписку? З плану буде видалено {n} події з розкладу. Ручні пари й задачі лишаться.", "Відключити підписку? З плану буде видалено {n} подій з розкладу. Ручні пари й задачі лишаться."])}</p>
+                  <div className="row"><button className="btn2 wn" onClick={icsDisconnect}>{tr("Відключити й видалити")}</button><button className="btn2" autoFocus onClick={() => { setIcsOff(false); setTimeout(() => { const b = document.getElementById('ics-off-btn'); if (b) b.focus(); }, 0); }}>{tr("Скасувати")}</button></div></div>}
+              <p className="hint">{tr("Розклад оновлюється, коли ви відкриваєте застосунок (не частіше ніж раз на 6 годин). Змінювати уроки треба в джерелі — тут лише ваші примітки.")}</p>
+            </> : <>
+              <p className="hint">{tr("Вставте посилання на календар (iCal, .ics) — уроки з’являться в Плані й оновлюватимуться самі.")}</p>
+              <label className="flab ics-lbl" htmlFor="prc-url">{tr("Посилання на календар")}</label>
+              <div className="prc-sub-r">
+                <input id="prc-url" type="url" inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="https://… або webcal://…" value={icsDraft} aria-invalid={ics.err ? true : undefined} aria-describedby={ics.err ? 'ics-err ics-help' : 'ics-help'}
+                  onChange={e => { setIcsDraft(e.target.value); if (ics.err) setIcsS(x => ({ ...x, err: '' })); }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); icsConnect(); } }} />
+                <button className="btn-a" disabled={!icsDraft.trim() || icsBusy} onClick={icsConnect}>{icsBusy ? tr("Підключаю…") : tr("Підключити")}</button></div>
+              {ics.err && <p className="hint err" id="ics-err" role="alert">{tr(ICS_ERR[ics.err] || ICS_ERR.net)}</p>}
+              <p className="hint" id="ics-help">{tr("Де взяти: у WebUntis посилання на розклад зазвичай є в профілі (розділ «Freigaben» або iCal), якщо школа чи університет увімкнули цю функцію. У Google Календарі — у налаштуваннях календаря, «Секретна адреса у форматі iCal».")}</p>
+            </>}
+            <p className="hint ics-priv">{tr("Посилання особисте (містить ключ доступу). Воно зберігається лише на цьому пристрої: не синхронізується й не потрапляє в резервну копію.")}</p>
+          </section>
+          <h3 className="dayc-t prc-man">{tr("Додані вручну")}</h3>
+          {!pairs.length && !pf && <p className="hint">{ics.url ? tr("Пари з розкладу за посиланням додаються автоматично. Вручну — лише те, чого в ньому немає.") : tr("Пар ще немає. Додайте їх один раз — вони повторюватимуться щотижня.")}</p>}
+          {[1, 2, 3, 4, 5, 6, 0].map(w => { const l = pairs.filter(x => pWd(x) === w).sort((x, y) => (x.time || '').localeCompare(y.time || '')); return l.length > 0 && <div key={w} className="prc-d" role="group" aria-label={wdName(w)}>
+            <h3 className="tlbl">{wdName(w)}</h3>
+            {l.map(x => <div key={x.id} className="prc-r"><button className="prc-b" onClick={() => openEdit(x)}><b className="num">{x.time}</b><span><span className="prc-n">{x.t}</span><span className="cap">{fmtDur((Number(x.h) || 1) * 60)}{x.note ? ' · ' + x.note.split('\n')[0] : ''}{isDate(x.until) ? ' · ' + tf("до {date}", { date: dm(x.until) }) : ''}</span></span></button>
+              <button className="ibtn" onClick={() => delPair(x)} aria-label={tr("Видалити") + ': ' + x.t + ', ' + wdName(w)} title={tr("Видалити")}><Icon n="trash" s={18} /></button></div>)}
+          </div>; })}
+          {!pf && <button className="btn2 btn-ic" style={{ marginTop: 8 }} onClick={() => setPf(pf0())}><Icon n="plus" s={18} />{tr("Додати пару")}</button>}
+          {pf && <section className="prf" aria-labelledby="prf-h"><h3 className="dayc-t" id="prf-h">{tr("Нова пара")}</h3>
+            <label className="flab" htmlFor="prf-t">{tr("Назва")}</label><input id="prf-t" autoFocus value={pf.t} onChange={e => setPf({ ...pf, t: e.target.value })} placeholder={tr("Наприклад: Фізика")} />
+            <span className="flab" id="prf-d">{tr("Дні тижня")}</span>
+            <div className="prf-w" role="group" aria-labelledby="prf-d">{[1, 2, 3, 4, 5, 6].map(w => <button key={w} className="qn" aria-pressed={pf.days.includes(w)} aria-label={wdName(w)} onClick={() => setPf(p0 => ({ ...p0, days: p0.days.includes(w) ? p0.days.filter(x => x !== w) : [...p0.days, w] }))}>{tr(DN[w])}</button>)}</div>
+            <div className="prf-2"><label><span className="flab">{tr("Початок")}</span><input type="time" value={pf.s} onChange={e => setPf({ ...pf, s: e.target.value })} /></label>
+              <label><span className="flab">{tr("Тривалість")}</span><span className="fsuf"><input type="number" min="15" max="300" step="5" value={pf.len} onChange={e => setPf({ ...pf, len: e.target.value })} /><span>{tr("хв")}</span></span></label></div>
+            <label className="flab" htmlFor="prf-r">{tr("Аудиторія")}</label><input id="prf-r" value={pf.room} onChange={e => setPf({ ...pf, room: e.target.value })} />
+            {folders.length > 0 && <><label className="flab" htmlFor="prf-f">{tr("Предмет (папка)")}</label><select id="prf-f" value={pf.folder} onChange={e => setPf({ ...pf, folder: e.target.value })}><option value="">{tr("Без папки")}</option>{folders.map(fo => <option key={fo.id} value={fo.id}>{folderPath(folders, fo.id)}</option>)}</select></>}
+            <label className="flab" htmlFor="prf-u">{tr("Кінець семестру")}</label><input id="prf-u" type="date" min={today} value={pf.until} aria-describedby="prf-u-h" onChange={e => setPf({ ...pf, until: e.target.value })} />
+            <p className="hint" id="prf-u-h">{tr("Після цієї дати пари не показуються й не плануються.")}</p>
+            <div className="row"><button className="btn-a" disabled={!pfOk} onClick={addPairs}>{tr("Додати пару")}</button><button className="btn2" onClick={() => setPf(null)}>{tr("Скасувати")}</button></div>
+          </section>}
+        </div>;
         const cNew = <div className="card"><label className="sec" htmlFor="set-new">{tr("Нових карток на день")}</label>
           <input id="set-new" type="number" min="0" max="200" step="1" value={newLim} aria-describedby="set-new-h" onChange={e => setUi({ ...ui, newPerDay: Math.min(200, Math.max(0, parseInt(e.target.value, 10) || 0)) })} />
           <p className="hint" id="set-new-h" style={{ marginTop: 8 }}>{tr("Скільки нових карток додавати до щоденного повторення. Картки, які вже вчите, показуються завжди, коли настає їхній час.")}</p></div>;
@@ -1557,20 +1641,32 @@ export default function Home() {
           {kbList(false)}</div>;
         const back = <button className="btn alt" onClick={() => setTab('today')}>{tr("Назад")}</button>;
         const head = <div className="top"><h1>{tr("Налаштування")}</h1>{aiBtn}</div>;
-        // телефон і клас s: як було (картки підряд, «Назад»)
-        if (win === 'c') return <>{head}{cLang}{cAcc}{cSync}{cData}{cTheme}{cStart}{cCap}{cNew}{cPass}{back}</>;
-        if (rc === 's') return <>{head}{cLang}{cAcc}{cSync}{cData}{cTheme}{cStart}{cCap}{cNew}{cPass}<h2 className="sec kbc-h">{tr("Клавіатурні скорочення")}</h2>{cKeys}{back}</>;
         // iPad: розділи (ipad-layout-spec 9, I7). m — одна колонка 640 з розділами підряд; l/xl — список розділів + деталі ≤560
         const passSet = (() => { try { return !!localStorage.getItem('helper-pass'); } catch (e) { return false; } })();
         const SECS = [
+          ['day', tr("Мій день"), 'today', day.dayWin[1].s + '–' + day.dayWin[1].e, tr("Звідси План знає, коли у вас вільно і скільки навчання ставити на день."), cDay],
+          ['pairs', tr("Розклад пар"), 'cal', [ics.url ? 'iCal' : '', pairs.length ? tfp(pairs.length, ["{n} вручну", "{n} вручну", "{n} вручну"]) : ''].filter(Boolean).join(' · '), tr("Пари вводяться один раз на семестр і повторюються щотижня."), cPairs],
           ['gen', tr("Загальні"), 'set', (ui.lang === 'de' ? 'Deutsch' : 'Українська'), tr("Мова інтерфейсу й тема."), <>{cLang}{cTheme}</>],
           ['acc', tr("Акаунт"), 'user', activeAccount() ? activeAccount().name : tr("Локальний"), tr("Один акаунт на кількох пристроях."), cAcc],
           ['sync', tr("Синхронізація"), 'sync', sy.on ? tr("Увімкнено") : tr("Вимкнено"), tr("Обмін даними між пристроями цього акаунта."), cSync],
           ['data', tr("Дані"), 'data', bkm.last ? new Date(bkm.last).toLocaleDateString(loc(), { day: 'numeric', month: 'short' }) : '', tr("Резервна копія у файл і відновлення з неї."), cData],
-          ['learn', tr("Навчання"), 'cards', '', tr("Початок навчання, години на день і нові картки."), <>{cStart}{cCap}{cNew}</>],
+          ['learn', tr("Навчання"), 'study', '', tr("Скільки нових карток додавати щодня."), cNew],
           ['ai', tr("Доступ до ШІ"), 'key', passSet ? tr("Пароль задано") : '', tr("Пароль для Помічника й синхронізації."), cPass],
           ['keys', tr("Клавіатурні скорочення"), 'kbd', '⌘/', tr("Для Magic Keyboard або іншої клавіатури. Замість ⌘ працює Ctrl."), cKeys]
         ];
+        // телефон і вузька область: список розділів → екран розділу з «‹ Налаштування» (V-11; структура §1.2)
+        if (win === 'c' || rc === 's') {
+          const list = SECS.filter(x => win !== 'c' || x[0] !== 'keys');
+          if (!phOpen) return <>{head}<nav className="setn setn-ph" aria-label={tr("Розділи налаштувань")}>
+            {list.map(([k, n, ic, v]) => <button key={k} className="setn-i" onClick={() => { setSetSec(k); setPhOpen(true); window.scrollTo(0, 0); }}>
+              <span className="setn-ic" aria-hidden="true"><Icon n={ic} s={20} /></span><span className="setn-n">{n}</span>{v && <span className="setn-v">{v}</span>}<Icon n="chevR" s={18} /></button>)}
+          </nav></>;
+          const cur0 = list.find(x => x[0] === setSec) || list[0];
+          return <section className="setd setd-ph" aria-labelledby="sd-cur">
+            <button className="lnk seth-b" onClick={() => { setPhOpen(false); setTimeout(() => { const b = [...document.querySelectorAll('.setn-ph .setn-i')].find(x => x.textContent.startsWith(cur0[1])); if (b) b.focus(); }, 0); }}><Icon n="chevL" s={18} />{tr("Налаштування")}</button>
+            <h1 className="setd-t" id="sd-cur" tabIndex={-1} ref={el => { if (el && document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('setn-i')) el.focus({ preventScroll: true }); }}>{cur0[1]}</h1>
+            <p className="setd-s">{cur0[4]}</p>{cur0[5]}</section>;
+        }
         if (rc === 'm') return <div className="setw one">{head}{SECS.map(([k, n, , , d, body]) => <section key={k} className="setd" aria-labelledby={'sd-' + k}><h2 className="setd-t" id={'sd-' + k}>{n}</h2><p className="setd-s">{d}</p>{body}</section>)}</div>;
         const cur = SECS.find(s => s[0] === setSec) || SECS[0];
         return <>{head}<div className="setw two">
@@ -1581,14 +1677,14 @@ export default function Home() {
           <section className="setd mdfade" key={'sd-' + cur[0]} aria-labelledby="sd-cur"><h2 className="setd-t" id="sd-cur">{cur[1]}</h2><p className="setd-s">{cur[4]}</p>{cur[5]}</section>
         </div></>;
       })()}
-      </div></div>
+      </div></main>
       {/* шари з порталу (редактор, аркуші Матеріалів) — тут, перед панеллю Помічника: порядок фокуса «шар → панель» (a11y #2) */}
       <div id="layers" />
       <div id="app-live" className="vh" role="status" aria-live="polite" />
 
       {/* один «+» на екран: План — FAB лише на телефоні (на iPad — рядок швидкого вводу); Матеріали — нова папка */}
       {/* один «+» на екран: План — FAB лише на телефоні (на iPad — рядок швидкого вводу); Матеріали — FAB/«Створити» всередині Materials */}
-      {tab === 'today' && <button className="fab phone-only" onClick={() => openNew(false)} aria-label={tr("Додати задачу або подію")} title={tr("Додати задачу або подію")}><Icon n="plus" s={26} /></button>}
+      {tab === 'plan' && <button className="fab phone-only" onClick={() => openNew(false)} aria-label={tr("Додати задачу або подію")} title={tr("Додати задачу або подію")}><Icon n="plus" s={26} /></button>}
 
       {sheet && win !== 'c' && (() => {
         const ttl = sheet === 'new' ? (!more ? tr("Новий запис") : exm ? tr("Новий іспит") : ev ? tr("Нова подія") : tr("Нова задача")) : (exm ? tr("Змінити іспит") : ev ? tr("Змінити подію") : tr("Змінити задачу"));
@@ -1745,10 +1841,11 @@ export default function Home() {
           <div className="nvcol">
           {c ? <>
             <button className="flip" autoFocus key={c.id + (browse ? ':' + rev.i : '')} onClick={reveal} onKeyUp={e => { if (e.key === ' ') e.preventDefault(); }} aria-describedby="rvs-hint">
-              <span className="sub">{show ? tr("Відповідь") : (c.deck ? c.deck : tr("Питання"))}{!browse && isNewC && !show ? ' · ' + tr("нова") : ''}</span>
-              {wideS ? <><span className="fq">{c.q}</span>{show && <><span className="fdiv" aria-hidden="true" /><span className="fa" aria-live="polite">{c.a}</span></>}</>
-                : <><span className="fq" aria-live="polite">{show ? c.a : c.q}</span>
-                {show && <span className="fqq">{c.q}</span>}</>}
+              <span className="sub fdeck">{c.deck ? c.deck : tr("Без набору")}{!browse && isNewC && !show ? ' · ' + tr("нова") : ''}</span>
+              {/* аудит №7: на звороті питання вторинне, відповідь велика (серифом); мітки — над своїм текстом */}
+              {show ? <span className="fsides"><span className="flbl">{tr("Питання")}</span><span className="fqq">{c.q}</span><span className="fdiv" aria-hidden="true" />
+                <span className="flbl">{tr("Відповідь")}</span><span className="fa fbig" aria-live="polite">{c.a}</span></span>
+                : <span className="fsides"><span className="flbl">{tr("Питання")}</span><span className="fq">{c.q}</span></span>}
               <span className="sub" id="rvs-hint">{show ? (browse ? tr("Торкніться, щоб знову побачити питання") : tr("Оцініть, чи пам’ятали відповідь")) : tr("Торкніться або натисніть пробіл, щоб побачити відповідь")}</span>
             </button>
             {!browse && !show && <div className="rvs-a"><button className="btn-a big" onClick={reveal}>{tr("Показати відповідь")}</button></div>}
@@ -1886,16 +1983,38 @@ export default function Home() {
         </div></div>;
       })()}
 
+      {icsV != null && (() => {
+        const e = items.find(i => i.id === icsV); if (!e) return null;
+        const close = () => { setIcsV(null); const p0 = sheetPrev.current; sheetPrev.current = null; if (p0 && document.contains(p0)) setTimeout(() => p0.focus(), 0); };
+        return <div className="ov ovt" onClick={close} onKeyDown={k => { if (k.key === 'Escape') { k.stopPropagation(); close(); } }}><div className="sheet fsh icsd" role="dialog" aria-modal="true" aria-labelledby="icsd-t" onClick={k => k.stopPropagation()}>
+          <div className="shd"><h2 id="icsd-t" className={e.cancelled ? 'cxl-t' : ''}>{e.t}</h2><button className="ibtn" autoFocus onClick={close} aria-label={tr("Закрити")}><Icon n="close" s={20} /></button></div>
+          <p className="icsd-m num">{cap1(new Date(e.due + 'T00:00:00').toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' }))}{e.time ? ' · ' + e.time + '–' + hm(toMin(e.time) + Math.round((Number(e.h) || 1) * 60)) : ' · ' + tr("весь день")}{e.note ? ' · ' + e.note : ''}</p>
+          {e.cancelled && <p className="icsd-x">{tr("Скасовано в розкладі")}</p>}
+          <p className="icsd-src"><Icon n="sync" s={16} />{tr("З розкладу за посиланням. Назву, час і аудиторію змінюють у джерелі (наприклад, у WebUntis) — після оновлення тут буде так само.")}</p>
+          <label className="flab" htmlFor="icsd-n">{tr("Моя примітка")}</label>
+          <textarea id="icsd-n" rows={3} placeholder={tr("Наприклад: взяти лабораторний журнал")} defaultValue={e.pnote || ''} onBlur={k => { const v = k.target.value.trim(); setItems(its => its.map(i => (i.id === e.id ? { ...i, pnote: v } : i))); }} />
+          <p className="hint">{tr("Примітка лишається після оновлення розкладу.")}</p>
+          <div className="row"><button className="btn-a" onClick={() => { const el = document.getElementById('icsd-n'); if (el) setItems(its => its.map(i => (i.id === e.id ? { ...i, pnote: el.value.trim() } : i))); close(); }}>{tr("Готово")}</button></div>
+        </div></div>;
+      })()}
       {kbOpen && <div className="ov kbov" onClick={closeKb}><div className="sheet kbs" role="dialog" aria-modal="true" aria-labelledby="kb-title" onClick={e => e.stopPropagation()}>
         <div className="shd"><h2 id="kb-title">{tr("Клавіатурні скорочення")}</h2><button className="ibtn" autoFocus onClick={closeKb} aria-label={tr("Закрити")} title={tr("Закрити") + ' · Esc'}><Icon n="close" s={20} /></button></div>
         <p className="hint">{tr("⌘ — Command; на інших клавіатурах — Ctrl.")}</p>
         {kbList(true)}</div></div>}
       {toast && <div className="toast" onMouseEnter={() => setToast(t => t && { ...t, hold: true })} onMouseLeave={() => setToast(t => t && { ...t, hold: false })} onFocus={() => setToast(t => t && { ...t, hold: true })} onBlur={() => setToast(t => t && { ...t, hold: false })}>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7" /></svg>
-        <span>{toast.text}</span>{toast.undo && <button className="a-tl" onClick={() => { toast.undo(); setToast({ text: tr("Скасовано") }); const t = lastOut.current; if (t && document.contains(t)) t.focus(); }}>{tr("@undo:Скасувати")}</button>}</div>}
+        <span>{toast.text}</span>{toast.undo && <button className="a-tl" onClick={() => { toast.undo(); setToast({ text: tr("@undo:Скасовано") }); const t = lastOut.current; if (t && document.contains(t)) t.focus(); }}>{tr("@undo:Скасувати")}</button>}
+        {toast.act && <button className="a-tl" onClick={() => { const f = toast.act.fn; setToast(null); f(); }}>{toast.act.label}</button>}</div>}
 
       {win !== 'c' && tab !== 'ai' && <AiPanel open={aiOpen} mode={win === 'm' ? 'over' : 'dock'} large={win === 'l'} onClose={() => setAiOpen(false)}>{assistant(true)}</AiPanel>}
-      <nav className="nav" aria-label={tr("Розділи")}>{TABS.map(([k, n, ic]) => <button key={k} onClick={() => goTab(k)} aria-current={k === tab ? 'page' : undefined}><Icon n={ic} s={24} /><span className="lbl">{tr(n)}</span></button>)}</nav>
+      {/* iPad: рейка 80 — 4 розділи, внизу «Помічник» (перемикає панель) і аватар; телефон: таб-бар 5 пунктів (вибраний — інверсія чорнила) */}
+      <nav className="nav" aria-label={tr("Розділи")}>{TABS.map(([k, n, ic]) => {
+        const rail = win !== 'c' && k === 'ai';
+        const cur = rail ? aiOpen : k === tab;
+        const bdg = k === 'cards' && revQ.list.length > 0 ? revQ.list.length : 0;
+        return <button key={k} className={rail ? 'nav-ai' : undefined} onClick={() => (rail ? setAiOpen(!aiOpen) : goTab(k))} aria-current={!rail && cur ? 'page' : undefined} aria-pressed={rail ? aiOpen : undefined}
+          aria-label={bdg ? tr(n) + ', ' + bdg + ' ' + plural(bdg, "картка", "картки", "карток") + ' ' + tr("до повторення") : undefined}>
+          <span className="nav-ic"><Icon n={ic} s={24} />{bdg > 0 && <span className="bdg num" aria-hidden="true">{bdg > 99 ? '99+' : bdg}</span>}</span><span className="lbl">{tr(n)}</span></button>; })}</nav>
     </div>
   );
 }

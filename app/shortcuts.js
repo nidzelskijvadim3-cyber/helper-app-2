@@ -6,10 +6,10 @@
 // field: true — працює й тоді, коли фокус у полі введення. rep: true — працює при утриманні клавіші (автоповтор).
 export const SC = [
   // Загальні
-  { id: 'tab1', g: 'gen', k: ['Mod+Digit1'], n: 'План' },
-  { id: 'tab2', g: 'gen', k: ['Mod+Digit2'], n: 'Матеріали' },
-  { id: 'tab3', g: 'gen', k: ['Mod+Digit3'], n: 'Навчання' },
-  { id: 'tab4', g: 'gen', k: ['Mod+Digit4'], n: 'Помічник' },
+  { id: 'tab1', g: 'gen', k: ['Mod+Digit1'], n: 'Сьогодні' },
+  { id: 'tab2', g: 'gen', k: ['Mod+Digit2'], n: 'План' },
+  { id: 'tab3', g: 'gen', k: ['Mod+Digit3'], n: 'Матеріали' },
+  { id: 'tab4', g: 'gen', k: ['Mod+Digit4'], n: 'Навчання' },
   { id: 'settings', g: 'gen', k: ['Mod+Comma'], n: 'Налаштування' },
   { id: 'new', g: 'gen', k: ['Mod+KeyN', 'Alt+KeyN'], n: 'Створити в поточному розділі' },
   { id: 'search', g: 'gen', k: ['Mod+KeyK'], n: 'Пошук у матеріалах' },

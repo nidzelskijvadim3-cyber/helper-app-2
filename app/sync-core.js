@@ -8,7 +8,7 @@ const typeToKey = t => Object.keys(COLL).find(k => COLL[k] === t);
 export function collectRecords(st) {
   const m = new Map();
   for (const key of Object.keys(COLL)) for (const x of (st[key] || [])) m.set(COLL[key] + ':' + x.id, { t: COLL[key], data: x });
-  m.set('s:settings', { t: 's', data: { cap: st.cap, start: st.start, ui: st.ui } });
+  m.set('s:settings', { t: 's', data: { cap: st.cap, start: st.start, ui: st.ui, ...(st.day ? { day: st.day } : {}) } });
   return m;
 }
 
@@ -48,6 +48,7 @@ export function applyRecordsToState(st, applied) {
       if (!r.d && r.data) {
         if (Array.isArray(r.data.cap)) out.cap = r.data.cap;
         if (r.data.start != null) out.start = r.data.start;
+        if (r.data.day && typeof r.data.day === 'object') out.day = r.data.day;
         if (r.data.ui) out.ui = { ...(st.ui || {}), ...r.data.ui };
       }
       continue;
