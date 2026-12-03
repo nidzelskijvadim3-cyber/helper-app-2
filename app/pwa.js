@@ -34,15 +34,16 @@ function warmCache(sw) {
   } catch (e) {}
   // pdf.js і jsPDF вантажаться динамічно лише при першому PDF — підтягуємо заздалегідь, щоб працювали офлайн.
   // Один раз на версію: імпорт виконує ~700 КБ JS, на кожному запуску iPad це зайве.
-  // Лише коли сторінкою керує SW цієї ж версії: інакше чанки ляжуть у кеш старого SW, який видалить їх
-  // при оновленні, а позначка «прогріто» залишиться (перевірено в браузері: pdf-чанки зникали після «Оновити»).
-  let cur = false;
-  try { cur = new URL(sw.scriptURL).searchParams.get('v') === VERSION; } catch (e) {}
-  if (!cur) return;
+  // Чанки лягають у кеш того SW, який зараз керує сторінкою. Тому позначка «прогріто» — для пари
+  // «версія SW | версія сторінки»: після «Оновити» пара змінюється і прогрів повторюється в кеші нового SW.
+  // Без цього після деплою (HTML N+1 під SW N) офлайн-імпорт PDF падав би з ChunkLoadError (рев'ю, N-1).
+  let swV = '';
+  try { swV = new URL(sw.scriptURL).searchParams.get('v') || ''; } catch (e) {}
+  const pair = swV + '|' + VERSION;
   let done = null;
   try { done = localStorage.getItem(WARM_KEY); } catch (e) {}
-  if (done === VERSION) return;
-  preloadPdfLibs().then(rs => { if (rs.every(r => r.status === 'fulfilled')) { try { localStorage.setItem(WARM_KEY, VERSION); } catch (e) {} } }).catch(() => {});
+  if (done === pair) return;
+  preloadPdfLibs().then(rs => { if (rs.every(r => r.status === 'fulfilled')) { try { localStorage.setItem(WARM_KEY, pair); } catch (e) {} } }).catch(() => {});
 }
 
 export function useOnline() {
@@ -69,6 +70,8 @@ export function useSwUpdate() {
       // TODO(push, ADR-0006 B2): перед unregister() відписатися від push — pushManager.getSubscription()?.unsubscribe()
       // і DELETE свого рядка в push_subscriptions (якщо користувач увійшов). unregister() знищує підписку мовчки.
       sw.getRegistrations().then(rs => rs.forEach(r => { if ((r.active || r.waiting || r.installing || {}).scriptURL?.includes('/sw.js')) r.unregister(); })).catch(() => {});
+      // Кеші оболонки теж прибираємо, щоб вимкнений SW не залишав мегабайти статики (рев'ю, N-3).
+      if (typeof caches !== 'undefined') caches.keys().then(ks => ks.filter(k => k.startsWith('mp-')).forEach(k => caches.delete(k))).catch(() => {});
       return;
     }
     let alive = true, iv = 0;
