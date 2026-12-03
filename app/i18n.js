@@ -1250,7 +1250,6 @@ export const DE = {
  "Бракує часу на {n} задачі": "Für {n} Aufgaben fehlt Zeit",
  "Бракує часу на {n} задач": "Für {n} Aufgaben fehlt Zeit",
  "тиждень {n}": "KW {n}",
- "Офлайн": "Offline",
  "Немає мережі": "Kein Netz",
  "Доступна нова версія": "Neue Version verfügbar",
  "Оновити": "Aktualisieren",

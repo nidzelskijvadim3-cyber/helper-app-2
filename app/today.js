@@ -404,8 +404,7 @@ export default function Today(p) {
 
   const dateLbl = cap1(now.toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' }));
   return <div className={'today' + (planMode ? ' plan-day' : '')}>
-    {!planMode && <header className="td-hd"><div><p className="td-eb num">{dateLbl}</p><h1 className="disp">{tr("Сьогодні")}</h1></div>
-      {/* «Немає мережі» — глобальна плашка app/pwa.js (реагує на події online/offline на всіх вкладках) */}</header>}
+    {!planMode && <header className="td-hd"><div><p className="td-eb num">{dateLbl}</p><h1 className="disp">{tr("Сьогодні")}</h1></div></header>}
     <div className="td-grid">
       {planMode ? <section className="card td-sum td-stats">
         {/* a11y G6: підсумок дня — текстом для скринрідера (aria-label на section без видимого для AT вмісту читається не всюди) */}
