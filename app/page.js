@@ -390,7 +390,7 @@ export default function Home() {
       // A1: шар — редактор/сесія (.nv) або, якщо його немає, найвищий лист .ov (aria-modal має бути справжнім: фон inert)
       const ovs = document.querySelectorAll('.ov');
       const l = document.querySelector('.nv') || (ovs.length ? ovs[ovs.length - 1] : null);
-      for (const el of [document.querySelector('.region'), document.querySelector('nav.nav'), document.querySelector('.wrap > .me')]) {
+      for (const el of [document.querySelector('.region'), document.querySelector('nav.nav'), document.querySelector('.wrap > .me'), document.querySelector('.wrap > .fab')]) {
         if (!el) continue; if (l && !el.hasAttribute('inert')) el.setAttribute('inert', ''); else if (!l && el.hasAttribute('inert')) el.removeAttribute('inert');
       }
       if (l && l !== layer) {
@@ -1054,7 +1054,7 @@ export default function Home() {
   const formHead = (id, title, onCancel, doneLabel, onDone, canDone) => <div className="fhd">
     <button className="fhd-b" onClick={onCancel}>{tr("Скасувати")}</button>
     <h2 id={id}>{title}</h2>
-    <button className="fhd-b pri" onClick={onDone} disabled={!canDone}>{doneLabel}</button></div>;
+    {doneLabel ? <button className="fhd-b pri" onClick={onDone} disabled={!canDone}>{doneLabel}</button> : <span aria-hidden="true" />}</div>;
 
   // ===== Нова подія з часом (тап по слоту шкали, ⌘N у Плані): початок — min (хв від 00:00), тривалість 1 год, не далі 24:00 =====
   const openEventAt = (date, min, fromSlot) => {
@@ -1186,16 +1186,16 @@ export default function Home() {
   const planHead = (
     <header className="ph2">
       <div className="ph2-t">
-        <p className="date num">{pv === 'day' ? cap1(selObj.toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' })) : pv === 'week' ? tr("План") + ' · ' + tf("тиждень {n}", { n: isoW(new Date(wsD + 'T00:00:00')) }) : pv === 'month' ? tr("План") : tf("Відкритих задач: {n}", { n: open.length })}</p>
-        <h1>{pv === 'day' ? dayTitle : pv === 'week' ? weekTitle : pv === 'month' ? monthName : tr("Усі задачі")}</h1>
+        <p className="date num">{pv === 'day' ? tr("План") + (isToday ? ' · ' + tr("сьогодні") : '') : pv === 'week' ? tr("План") + ' · ' + tf("тиждень {n}", { n: isoW(new Date(wsD + 'T00:00:00')) }) : pv === 'month' ? tr("План") : tf("Відкритих задач: {n}", { n: open.length })}</p>
+        <h1>{pv === 'day' ? cap1(selObj.toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' })) : pv === 'week' ? weekTitle : pv === 'month' ? monthName : tr("Усі задачі")}</h1>
       </div>
       <div className="ph2-a">
         <div className="dnav" role="group" aria-label={tr("Дати")}>
           <button className="ibtn" disabled={pv === 'all'} onClick={() => pvNav(-1)} aria-label={navL[0]} title={navL[0]}><Icon n="chevL" s={20} /></button>
-          <button className="btn2 dnav-t" disabled={pv === 'all' || atNow} onClick={() => { setSel(''); setCalM(null); }}>{tr("Сьогодні")}</button>
+          <button className={'btn2 dnav-t' + (atNow && pv !== 'all' ? ' on' : '')} disabled={pv === 'all'} aria-disabled={atNow && pv !== 'all' ? true : undefined} onClick={() => { if (atNow) return; setSel(''); setCalM(null); }}>{tr("Сьогодні")}</button>
           <button className="ibtn" disabled={pv === 'all'} onClick={() => pvNav(1)} aria-label={navL[1]} title={navL[1]}><Icon n="chevR" s={20} /></button>
         </div>
-        {(pv === 'week' || pv === 'month') && <button className="btn2 ph2-add" onClick={() => { openNew(true, 'task'); setF(x => ({ ...x, due: selDate })); }}><Icon n="plus" s={18} /><span>{tr("Задача")}</span></button>}
+        {(pv === 'week' || pv === 'month') && <button className="btn2 ph2-add" onClick={() => { openNew(false, 'task'); setF(x => ({ ...x, due: selDate })); }}><Icon n="plus" s={18} /><span>{tr("Задача")}</span></button>}
         {aiBtn}
       </div>
       <div className="seg2" role="group" aria-label={tr("Вид плану")}>
@@ -1320,7 +1320,7 @@ export default function Home() {
           onDay={(d0, stay) => { setSel(d0 === today ? '' : d0); if (!stay) setPlanView('day'); }} onAddPairs={() => { setSetSec('pairs'); setPhOpen(true); setTab('set'); }} />}
         {pv === 'month' && <MonthView items={items} plan={plan} now={now} cm={cm} sel={selDate} setSel={d0 => setSel(d0 === today ? '' : d0)} side={rc === 'xl'}
           onDay={d0 => { setSel(d0 === today ? '' : d0); setPlanView('day'); }} onEdit={openEdit} setItems={setItems} setToast={setToast}
-          onAdd={d0 => { openNew(true, 'task'); setF(x => ({ ...x, due: d0 })); }} />}
+          onAdd={d0 => { openNew(false, 'task'); setF(x => ({ ...x, due: d0 })); }} />}
         {pv === 'all' && <div className="all-qa"><QuickAdd items={items} setItems={setItems} folders={folders} today={today} defDate="" setToast={setToast} onFull={openFromQuick} markNew={markNew} /></div>}
         {pv === 'all' && (() => {
           const lst = <>
@@ -1410,7 +1410,7 @@ export default function Home() {
             </section>
           </div>
           <div className="lrn-r"><section className="card tsc" aria-labelledby="tsc-h">
-            <div className="tsc-hd"><h2 className="disp t3" id="tsc-h">{tr("Останні тести")}</h2><button className="btn2" onClick={() => setTestOpen(true)}>{tr("Новий тест")}</button></div>
+            <div className="tsc-hd"><h2 className="disp t3" id="tsc-h">{tr("Останні тести")}</h2>{tests.length > 0 && <button className="btn2" onClick={() => setTestOpen(true)}>{tr("Новий тест")}</button>}</div>
             {tests.length ? testsList('tl-w') : <div className="tsc-e"><p className="rv2-one">{tr("Тестів ще немає")}</p><p className="hint">{tr("Помічник складе питання з вашої нотатки, набору карток або теми.")}</p></div>}
           </section></div>
         </div>
@@ -1691,11 +1691,12 @@ export default function Home() {
         return <div className="ov ovt" onClick={closeSheet}><div className="sheet fsh wide" role="dialog" aria-modal="true" aria-labelledby="sheet-title" onClick={e => e.stopPropagation()}>
           {/* D10: одна основна кнопка в шапці. Швидкий ввід (повна форма згорнута) — «Розпізнати» (розбір рядка), повна форма — «Додати».
               Рядок швидкого вводу без власної кнопки й ховається, коли відкрито «Більше параметрів». */}
-          {sheet === 'new' && !more ? formHead('sheet-title', ttl, closeSheet, qaBusy ? tr("Розпізнаю…") : tr("Розпізнати"), quickAdd, !!qa.trim() && !qaBusy)
+          {sheet === 'new' && !more ? formHead('sheet-title', tr("Нова задача"), closeSheet, null)
             : formHead('sheet-title', ttl, closeSheet, sheet === 'new' ? tr("Додати") : tr("Готово"), saveTask, !!buildItem(f))}
           <div className="fbody">
             {sheet === 'new' && <>
-              {!more && quickInput('qa-sheet', true, true)}
+              {/* «Скло», раунд 2 (В-1): те саме швидке поле, що на «Сьогодні» — #сфера @папка ! і чипи розбору; збереження — його власне (QuickAdd.submit) */}
+              {!more && <div className="nq"><QuickAdd items={items} setItems={setItems} folders={folders} today={today} defDate={f.due || today} setToast={setToast} onFull={openFromQuick} markNew={markNew} inputId="qa-sheet" autoFocus onAdded={closeSheet} /></div>}
               {qaMsg && <div className="sub qmsg" role="status">{qaMsg}</div>}
               {previewCard(true)}
               <button className="more" aria-expanded={more} aria-controls="full-form" onClick={() => setMore(!more)}><span>{tr("Більше параметрів")}</span><Icon n="chevD" s={20} /></button>

@@ -92,9 +92,10 @@ export function WeekView({ items, plan, cfg, now, sel, grid, narrow, onDay, onEd
       {days.map(x => { const td = x.d === today, wdN = new Date(x.d + 'T00:00:00').getDay(); return <button key={x.d} className={'wk2-ch' + (td ? ' td' : '') + (x.past ? ' past' : '')} onClick={() => onDay(x.d)}
         aria-label={label(x) + (td ? ', ' + tr("сьогодні") : '') + (summary(x, true) ? ': ' + summary(x, true) : '') + (x.load ? ', ' + tr(LOADL[x.load]) : '')}>
         <span className="tlbl">{wdShort(x.d)}{td ? ' · ' + tr("сьогодні") : ''}</span>
-        <span className="wk2-n num">{+x.d.slice(8)}{x.load === 'over' && <span className="wk2-ov" title={tr("Бракує часу")}><I n="alert" s={14} /></span>}</span>
+        <span className="wk2-n num"><span className="wk2-dn">{+x.d.slice(8)}</span></span>
+        {x.load === 'over' && <span className="wk2-flag" aria-hidden="true"><I n="alert" s={14} />{tr("Бракує часу")}</span>}
         <LoadBar load={x.load} />
-        <span className="wk2-s">{x.load === 'off' && cfg.studyMax[wdN] === 0 ? tr("@load:Вихідний") : summary(x, true) || tr("Вільний день")}</span>
+        <span className={'wk2-s' + (x.load === 'off' && cfg.studyMax[wdN] === 0 ? ' off' : '')}>{x.load === 'off' && cfg.studyMax[wdN] === 0 ? tr("@load:Вихідний") : summary(x, true) || tr("Вільний день")}</span>
       </button>; })}
     </div>
     <div className="wk2-nt">
@@ -156,7 +157,7 @@ export function MonthView({ items, plan, now, cm, sel, setSel, onDay, onEdit, on
       onClick={() => setSel(d)} onDoubleClick={() => onDay(d)}>
       <span className="mc2-d num">{+d.slice(8)}</span>
       {dots.length > 0 && <span className="mc2-dots" aria-hidden="true">{dots.map(t => <Dot key={t.id} a={t.area} />)}{more > 0 && <span className="num">+{more}</span>}</span>}
-      {ex.length > 0 && <span className="mc2-ex" aria-hidden="true"><span className="dia" />{ex[0].t.split(/[\s:(]/)[0].slice(0, 10)}</span>}
+      {ex.length > 0 && <span className="mc2-ex" aria-hidden="true"><span className="dia" /><span className="mc2-ext">{ex[0].t.split(/[\s:(]/)[0].slice(0, 10)}</span></span>}
       {dd.load === 'over' && <span className="mc2-ov" aria-hidden="true"><I n="alert" s={14} /></span>}
       {pd && pd.off && inM(d) && <span className="mc2-off" aria-hidden="true">{tr("@load:Вихідний").toLowerCase()}</span>}
       {pd && !pd.off && pd.limitMin > 0 && inM(d) && <span className={'mc2-lb' + (dd.load === 'over' ? ' over' : '')} aria-hidden="true"><i style={{ width: pct + '%' }} /></span>}
