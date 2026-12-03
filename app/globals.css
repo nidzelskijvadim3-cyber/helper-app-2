@@ -1961,7 +1961,20 @@ body{font-size:var(--fs-body);line-height:var(--lh-body)}
 .td-hd{display:flex;align-items:flex-end;gap:var(--s-3);margin:0 0 var(--s-4);padding-right:56px}
 .td-hd h1{font-size:var(--fs-t1);margin:0}
 .td-eb{margin:0 0 4px;font-size:var(--fs-cap);font-weight:500;color:var(--tx2)}
-.offp{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:var(--r-pill);background:var(--fill);font-size:var(--fs-cap);font-weight:500;color:var(--tx2);margin-left:auto}
+/* Офлайн (app/pwa.js): плашки «Немає мережі» і «Доступна нова версія» — над контентом по центру, під safe area.
+   Сам контейнер не перехоплює дотики; «Немає мережі» лише інформує, кнопки є тільки в плашці оновлення. */
+.pwa-bar{position:fixed;top:calc(8px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:70;max-width:calc(100% - 32px);pointer-events:none}
+.pwa-live{display:flex;flex-direction:column;align-items:center;gap:8px}
+.netp{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 12px;border-radius:var(--r-pill);background:var(--fill);border:var(--line,1px) solid var(--bd);box-shadow:var(--shadow-2);font-size:var(--fs-cap);font-weight:500;color:var(--tx);white-space:nowrap}
+.updb{pointer-events:auto;display:inline-flex;align-items:center;gap:4px;min-height:48px;padding:0 4px 0 16px;border-radius:var(--r-pill);background:var(--tx);color:var(--bg);box-shadow:var(--shadow-2);font-size:var(--fs-sm);animation:fade-in var(--dur-2) var(--ease-enter)}
+.updb>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.updb button{min-width:44px;min-height:44px;border:0;background:none;color:inherit;font:inherit;cursor:pointer;border-radius:var(--r-pill)}
+.updb-go{padding:0 12px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.updb-x{display:inline-grid;place-items:center;padding:0}
+.updb button:focus-visible{outline:2px solid var(--bg);outline-offset:-4px}
+@media (prefers-reduced-motion:reduce){.updb{animation:none}}
+/* телефон: по центру плашка перекривала б дату над заголовком — притискаємо праворуч, поруч з аватаром (.me: top 24, 44×44) */
+@media (max-width:767px){.pwa-bar{left:auto;right:calc(72px + env(safe-area-inset-right));transform:none;top:calc(30px + env(safe-area-inset-top));max-width:calc(100% - 88px)}.pwa-live{align-items:flex-end}}
 .td-grid{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"now" "alarm" "tasks" "tl" "also";gap:var(--s-3);align-items:start}
 .td-now{grid-area:now}.td-alarm{grid-area:alarm}.td-tasks{grid-area:tasks;margin-top:var(--s-2)}.td-tl{grid-area:tl;margin-top:var(--s-3)}.td-also{grid-area:also;margin-top:var(--s-2)}
 /* кнопки */

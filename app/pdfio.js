@@ -18,6 +18,10 @@ function pdfjs() {
   return libP;
 }
 
+// Офлайн (app/pwa.js): після активації service worker підвантажуємо обидві бібліотеки у фоні,
+// щоб їхні чанки потрапили в кеш і імпорт/експорт PDF працював без мережі.
+export const preloadPdfLibs = () => Promise.allSettled([pdfjs(), import('jspdf')]);
+
 export const isPdf = f => !!f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
 const tick = () => new Promise(r => setTimeout(r, 0));
 const blobToUrl = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
