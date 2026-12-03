@@ -1335,6 +1335,8 @@ export const DE = {
  "Копії не було вже {n} день. Збережіть файл, щоб нічого не втратити, якщо з пристроєм щось станеться.": "Seit {n} Tag keine Sicherung. Speichere eine Datei, damit nichts verloren geht, falls mit dem Gerät etwas passiert.",
  "Копії не було вже {n} днів. Збережіть файл, щоб нічого не втратити, якщо з пристроєм щось станеться.": "Seit {n} Tagen keine Sicherung. Speichere eine Datei, damit nichts verloren geht, falls mit dem Gerät etwas passiert.",
  "Минулий день": "Vergangener Tag",
+ "вільно": "frei",
+ "навчання з {y}": "Lernen von {y}",
  "На цей день задач немає": "Keine Aufgaben an diesem Tag",
  "З часом": "Mit Uhrzeit",
  "{n} подія": "{n} Termin",

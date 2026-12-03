@@ -92,9 +92,10 @@ export function WeekView({ items, plan, cfg, now, sel, grid, narrow, onDay, onEd
       {days.map(x => { const td = x.d === today, wdN = new Date(x.d + 'T00:00:00').getDay(); return <button key={x.d} className={'wk2-ch' + (td ? ' td' : '') + (x.past ? ' past' : '')} onClick={() => onDay(x.d)}
         aria-label={label(x) + (td ? ', ' + tr("сьогодні") : '') + (summary(x, true) ? ': ' + summary(x, true) : '') + (x.load ? ', ' + tr(LOADL[x.load]) : '')}>
         <span className="tlbl">{wdShort(x.d)}{td ? ' · ' + tr("сьогодні") : ''}</span>
-        <span className="wk2-n num">{+x.d.slice(8)}{x.load === 'over' && <span className="wk2-ov" title={tr("Бракує часу")}><I n="alert" s={14} /></span>}</span>
+        <span className="wk2-n num"><span className="wk2-dn">{+x.d.slice(8)}</span></span>
+        {x.load === 'over' && <span className="wk2-flag" aria-hidden="true"><I n="alert" s={14} />{tr("Бракує часу")}</span>}
         <LoadBar load={x.load} />
-        <span className="wk2-s">{x.load === 'off' && cfg.studyMax[wdN] === 0 ? tr("@load:Вихідний") : summary(x, true) || tr("Вільний день")}</span>
+        <span className={'wk2-s' + (x.load === 'off' && cfg.studyMax[wdN] === 0 ? ' off' : '')}>{x.load === 'off' && cfg.studyMax[wdN] === 0 ? tr("@load:Вихідний") : summary(x, true) || tr("Вільний день")}</span>
       </button>; })}
     </div>
     <div className="wk2-nt">

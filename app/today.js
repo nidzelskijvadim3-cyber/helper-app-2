@@ -63,6 +63,12 @@ export function lanes(list) {
   }
   flush(); return out;
 }
+// «Скло»: кільце «хв ще» для героя «Зараз» (ui/glass/screens.md, кадр i-today). Лише подання: відсоток і залишок рахує Today.
+const Ring = ({ pct, parts }) => <div className="ring" aria-hidden="true">
+  <svg viewBox="0 0 120 120"><circle className="ring-tr" cx="60" cy="60" r="52" /><circle className="ring-pg" cx="60" cy="60" r="52" pathLength="100" strokeDasharray={Math.max(0, Math.min(100, pct)) + ' 100'} /></svg>
+  <div className={'ring-v' + (parts.length > 1 ? ' two' : '')}><b className="num">{parts.map(([v, u], k) => <span key={k}>{v}{parts.length > 1 && <i>{u}</i>}</span>)}</b>
+    <span>{parts.length > 1 ? tr("ще") : getLang() === 'de' ? tr("ще") + ' ' + parts[0][1] : parts[0][1] + ' ' + tr("ще")}</span></div>
+</div>;
 const Dot = ({ a }) => <span className={'tdot c-' + normA(a)} aria-hidden="true" />;
 const Ck = ({ checked, onChange, label }) => <label className="ck"><input type="checkbox" checked={!!checked} onChange={onChange} aria-label={label} /></label>;
 
@@ -169,13 +175,13 @@ export default function Today(p) {
     const lm = curEv.e - nowMin, pct = Math.round(((nowMin - curEv.s) / (curEv.e - curEv.s)) * 100);
     const aria = tf("Зараз іде {name}, до кінця {dur}.", { name: curEv.t, dur: fmtDur(lm) }) + (nextEv ? ' ' + tf("Далі о {time}: {name}.", { time: hhmm(nextEv.s), name: nextEv.t }) : '');
     now1 = <section className="card nw is-cur" aria-label={aria}>
-      <div className="nw-top" aria-hidden="true"><span className="tlbl acc">{tr("Зараз")}</span><span className="sp" /><span className="cap num">{hhmm(curEv.s)}–{hhmm(curEv.e)}</span></div>
-      <div className="nw-mid" aria-hidden="true">
-        <button className="nw-t" onClick={() => onEdit(byId.get(curEv.id))}><span className="disp t2 nw-name">{curEv.kind === 'exam' && !examHasWord(curEv.t) ? tr("Іспит") + ': ' : ''}{curEv.t}</span>
-          <span className="nw-meta cap"><Dot a={curEv.area} />{tr(AREA[normA(curEv.area)])}{evNote(curEv) ? <><span className="sep">·</span>{evNote(curEv)}</> : null}</span></button>
-        <div className="nw-cd"><small>{tr("ще")}</small><b className="num">{left(lm).map(([v, u], k) => <span key={k}>{v}<i>{u}</i></span>)}</b></div>
+      <div className="nw-hero" aria-hidden="true"><Ring pct={pct} parts={left(lm)} />
+        <div className="nw-main">
+          <div className="nw-top"><span className="live"><i />{tr("Зараз")}</span><span className="cap num">· {hhmm(curEv.s)}–{hhmm(curEv.e)}</span></div>
+          <button className="nw-t" onClick={() => onEdit(byId.get(curEv.id))}><span className="disp t2 nw-name">{curEv.kind === 'exam' && !examHasWord(curEv.t) ? tr("Іспит") + ': ' : ''}{curEv.t}</span>
+            <span className="nw-meta cap"><Dot a={curEv.area} />{tr(AREA[normA(curEv.area)])}{evNote(curEv) ? <><span className="sep">·</span>{evNote(curEv)}</> : null}</span></button>
+        </div>
       </div>
-      <div className="nw-prog" aria-hidden="true"><i style={{ width: pct + '%' }} /></div>
       {nextRow && <div aria-hidden="true">{nextRow}</div>}{examRow}
     </section>;
   } else if (curBl) {
@@ -292,7 +298,7 @@ export default function Today(p) {
     if (b && b.part) meta.push(<span key="pt">{tf("частина {part}", { part: b.part })}</span>);
     if (Number(i.h) > 0 && normA(i.area) === 'study') meta.push(<span key="h" className="num">{fmtDur(Number(i.h) * 60)}</span>);
     meta.push(<span key="a" className="tcat"><Dot a={i.area} />{tr(AREA[normA(i.area)])}</span>);
-    if (!isRep(i) && i.due && g !== 'od') meta.push(<span key="d">{i.due === today ? tr("сьогодні") : tf("до {date}", { date: fmtDue(i.due, today) })}</span>);
+    if (!isRep(i) && i.due && g !== 'od' && !(isT && !planMode && i.due === today)) meta.push(<span key="d">{i.due === today ? tr("сьогодні") : tf("до {date}", { date: fmtDue(i.due, today) })}</span>);
     if (isRep(i)) meta.push(<span key="r" className="trep"><I n="rep" s={14} />{tr(REPS[i.repeat] || '')}</span>);
     if (Number(i.pri) === 2) meta.push(<span key="p" className="imp">{tr("Важливо")}</span>);
     return <div className={'tkr' + (done ? ' done' : '') + (newIds && newIds.has(i.id) ? ' hl' : '')} key={g + i.id}>
@@ -358,12 +364,16 @@ export default function Today(p) {
   // ===== Не забути =====
   const nextExam = exams.find(e => daysTo(e.due, today) <= 30 && daysTo(e.due, today) >= 0);
   const exN = nextExam ? daysTo(nextExam.due, today) : 0;
+  const exLbl = nextExam ? (exN === 0 ? tf("Іспит: {name} · сьогодні", { name: examName(nextExam.t) }) : exN === 1 ? tf("Іспит: {name} · завтра", { name: examName(nextExam.t) }) : tfp(exN, ["Іспит: {name} · через {n} день", "Іспит: {name} · через {n} дні", "Іспит: {name} · через {n} днів"], { name: examName(nextExam.t), n: exN })) : '';
   const also = (nextExam || revN > 0 || dismissedN > 0) && <section className="also2" aria-labelledby="also-h">
     <h2 className="tlbl" id="also-h">{tr("Не забути")}</h2>
     <div className="also2-l">
-      {nextExam && <button className="ach" onClick={() => onExam(nextExam.id)}><span className="dia" role="img" aria-label={tr("іспит")} />
-        <span className="ach-t">{exN === 0 ? tf("Іспит: {name} · сьогодні", { name: examName(nextExam.t) }) : exN === 1 ? tf("Іспит: {name} · завтра", { name: examName(nextExam.t) }) : tfp(exN, ["Іспит: {name} · через {n} день", "Іспит: {name} · через {n} дні", "Іспит: {name} · через {n} днів"], { name: examName(nextExam.t), n: exN })}</span></button>}
-      {revN > 0 && <button className="ach" onClick={onReview}><I n="study" /><span className="ach-t">{revN} {plural(revN, "картка", "картки", "карток")}</span><I n="r" s={16} /></button>}
+      {nextExam && <button className="ach atile ex" onClick={() => onExam(nextExam.id)} aria-label={exLbl}><span className="wi" aria-hidden="true"><span className="dia" /></span>
+        <span className="at-b" aria-hidden="true">{exN >= 2 ? <b className="at-n num">{exN}<small>{tr(plural(exN, "день", "дні", "днів"))}</small></b> : <b className="at-n at-w">{exN === 0 ? tr("сьогодні") : tr("завтра")}</b>}
+          <span className="at-t">{tr("до іспиту")}: {examName(nextExam.t)}</span></span></button>}
+      {revN > 0 && <button className="ach atile cr" onClick={onReview} aria-label={revN + ' ' + plural(revN, "картка", "картки", "карток") + ' ' + tr("до повторення")}><span className="wi" aria-hidden="true"><I n="study" /></span>
+        <span className="at-b" aria-hidden="true"><b className="at-n num">{revN}</b><span className="at-t">{tr(plural(revN, "картка", "картки", "карток"))} {tr("до повторення")}</span></span>
+        <span className="at-go" aria-hidden="true"><I n="r" s={16} />{tr("Повторити")}</span></button>}
       {dismissedN > 0 && <button className="ach" onClick={() => setDay({ ...cfg, dismissed: Object.fromEntries(Object.entries(cfg.dismissed).filter(([, d]) => d !== today)) })}><I n="alert" /><span className="ach-t">{tf("Бракує часу: {n}", { n: dismissedN })}</span></button>}
     </div>
   </section>;
@@ -374,7 +384,12 @@ export default function Today(p) {
     {!planMode && <header className="td-hd"><div><p className="td-eb num">{dateLbl}{wide ? ' · ' + tf("тиждень {n}", { n: isoWeek(now) }) : ''}</p><h1 className="disp">{tr("Сьогодні")}</h1></div>
       {offline && <span className="offp"><I n="cloud" s={16} />{tr("Офлайн")}</span>}</header>}
     <div className="td-grid">
-      {planMode ? <p className="td-sum cap num">{[tfp(liveEv.length, ["{n} подія", "{n} події", "{n} подій"]), day0 && tf("вільно {dur}", { dur: fmtDur(day0.freeMin) }), day0 && (day0.limitMin > 0 ? tf("навчання {x} з {y}", { x: fmtDur(day0.studyMin), y: fmtDur(day0.limitMin) }) : tr("Вихідний")), D < today && tr("Минулий день")].filter(Boolean).join(' · ')}</p>
+      {planMode ? <section className="card td-sum td-stats" aria-label={[tfp(liveEv.length, ["{n} подія", "{n} події", "{n} подій"]), day0 && tf("вільно {dur}", { dur: fmtDur(day0.freeMin) }), day0 && (day0.limitMin > 0 ? tf("навчання {x} з {y}", { x: fmtDur(day0.studyMin), y: fmtDur(day0.limitMin) }) : tr("Вихідний")), D < today && tr("Минулий день")].filter(Boolean).join(' · ')}>
+        <div aria-hidden="true"><b className="num">{liveEv.length}</b><span>{tr(plural(liveEv.length, "подія", "події", "подій"))}</span></div>
+        {day0 && <div aria-hidden="true"><b className="num">{fmtDur(day0.freeMin)}</b><span>{tr("вільно")}</span></div>}
+        {day0 && <div aria-hidden="true">{day0.limitMin > 0 ? <><b className="num">{fmtDur(day0.studyMin)}</b><span>{tf("навчання з {y}", { y: fmtDur(day0.limitMin) })}</span></> : <b>{tr("Вихідний")}</b>}</div>}
+        {D < today && <p className="cap td-past" aria-hidden="true">{tr("Минулий день")}</p>}
+      </section>
         : <div className="td-now">{now1}</div>}
       {alarm && <div className="td-alarm">{alarm}</div>}
       <section className="td-tasks" aria-labelledby="tk-h">
