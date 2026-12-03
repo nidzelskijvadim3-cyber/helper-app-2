@@ -13,6 +13,7 @@ import Today, { fmtDur, QuickAdd } from './today';
 import { WeekView, MonthView, weekStart, addD as addDay } from './planviews';
 import { parseICS, expandICS, mergeICS } from './ics';
 import { localParse } from './qparse';
+import { PwaBar } from './pwa';
 import { buildBackup, downloadBlob, backupName, inspectBackup, applyBackup, getBkMeta, setBkMeta } from './backup';
 import { SC, SC_GROUPS, scFind, inField, composing, oneKeysOn, setOneKeys, keyLabel, announce } from './shortcuts';
 import { normCard, needsNorm, preview as srsPreview, queue as srsQueue, nextUp, isLearned, resetCard, newCardFields, ivParts, NEW_PER_DAY } from './srs';
@@ -449,12 +450,17 @@ export default function Home() {
     stRef.current = { ...stRef.current, ...ns };
     setItems(ns.items); setNotes(ns.notes); setFolders(ns.folders); setCards(ns.cards); setTests(ns.tests); setCap(ns.cap); setStart(ns.start); if (ns.day) setDayS(normDay(ns.day)); setUi(ns.ui);
   };
-  const syncErr = e => (e.code === 401 ? tr("Невірний пароль") : e.code === 503 ? tr("Сервер синхронізації не налаштований. Див. інструкцію.") : (e.message || 'Error'));
+  // Офлайн: fetch падає з TypeError («Failed to fetch» / «Load failed» у Safari) — показуємо людський текст, а не технічний.
+  const SYNC_OFF = "Немає мережі. Синхронізація продовжиться, щойно з’явиться зв’язок.";
+  const isOff = e => (typeof navigator !== 'undefined' && navigator.onLine === false) || (e instanceof TypeError && !e.code);
+  const syncErr = e => (e.code === 401 ? tr("Невірний пароль") : e.code === 503 ? tr("Сервер синхронізації не налаштований. Див. інструкцію.") : isOff(e) ? tr(SYNC_OFF) : (e.message || 'Error'));
   const runSync = async () => {
     if (syncing.current) return;
+    // без мережі не пробуємо (подія 'online' сама запустить синхронізацію) і не фарбуємо статус у «помилку»
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) { setSy(s => ({ ...s, state: 'offline', msg: tr(SYNC_OFF) })); return; }
     syncing.current = true; setSy(s => ({ ...s, state: 'syncing', msg: '' }));
     try { await syncNow({ getState: () => stRef.current, setState: applySync, pass: localStorage.getItem('helper-pass') || '' }); setSy(s => ({ ...s, state: 'idle', last: Date.now(), msg: '' })); }
-    catch (e) { setSy(s => ({ ...s, state: 'error', msg: syncErr(e) })); }
+    catch (e) { setSy(s => ({ ...s, state: isOff(e) ? 'offline' : 'error', msg: syncErr(e) })); }
     syncing.current = false;
   };
   const toggleSync = async () => {
@@ -1307,6 +1313,7 @@ export default function Home() {
 
       {/* .region — область контенту між рейкою і панеллю Помічника: контейнер @container region (ipad-layout-spec 1.2, 3).
           Усе position:fixed (аркуші, шари .nv, FAB, тост, рейка) — поза нею. */}
+      <PwaBar hold={tab === 'folders' && !!edDoc} />
       <main className="region" ref={regRef}><div className="reg-in">
       {tab === 'today' && <Today items={items} setItems={setItems} plan={plan} cfg={day} setDay={setDay} now={now} folders={folders} wide={win !== 'c'}
         revN={revQ.list.length} exams={exams} exWhen={exWhen} onEdit={openEdit} onExam={id => setExV(id)} onReview={() => startRev(null)}
