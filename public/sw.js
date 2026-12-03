@@ -19,6 +19,10 @@
 /* ───────────── 1. Конфіг ───────────── */
 // SW_REV — ревізія логіки цього файлу: підвищуйте, якщо змінили стратегії кешування без нової збірки застосунку.
 const SW_REV = 1;
+// FORCE — термінове виправлення: нова версія активується одразу (skipWaiting), не чекаючи «Оновити».
+// Ставте true лише для критичних правок у цьому файлі (разом із SW_REV+1) і повертайте false наступним релізом.
+// Наслідок: сторінка, відкрита на старому коді, працює далі з новими кешами; перезавантаження — лише за плашкою.
+const FORCE = false;
 const BUILD = new URL(self.location.href).searchParams.get('v') || 'dev';
 const VERSION = 'r' + SW_REV + '-' + BUILD;
 const PREFIX = 'mp-';
@@ -95,7 +99,8 @@ self.addEventListener('install', event => {
     await addAll(STATIC, [...fonts]);
     // Перше встановлення (сторінкою ще ніхто не керує) — активуємось одразу.
     // Оновлення — чекаємо на SKIP_WAITING від сторінки (плашка «Оновити»).
-    if (!self.registration.active) await self.skipWaiting();
+    // FORCE — аварійний виняток (див. конфіг).
+    if (!self.registration.active || FORCE) await self.skipWaiting();
   })());
 });
 

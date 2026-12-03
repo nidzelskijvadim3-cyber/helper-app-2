@@ -4,16 +4,21 @@
 // Реєстрація — лише в production-збірці (next build + next start / Vercel). У `next dev` SW вимкнено,
 // щоб не заважати HMR (dev-чанки не хешовані, cache-first їх «заморозив» би).
 // Ручна перевірка в dev: localStorage['helper-sw'] = '1' і перезавантажити (після — '0' або видалити ключ).
-// Аварійне вимкнення в production: localStorage['helper-sw'] = '0' → наявний SW знімається з реєстрації.
+// Аварійне вимкнення (runbook: code-notes/offline/runbook.md):
+//   - для всіх: деплой зі змінною оточення NEXT_PUBLIC_SW_OFF=1 → при першому онлайн-запуску SW знімається з реєстрації;
+//   - якщо сторінка не доходить до цього коду — kill-версія public/sw.js (шаблон scripts/sw-kill.template.js);
+//   - на одному пристрої з консоллю: localStorage['helper-sw'] = '0'.
 import { useEffect, useRef, useState } from 'react';
 import { t as tr } from './i18n';
 import { preloadPdfLibs } from './pdfio';
 
 const FLAG = 'helper-sw';
+const WARM_KEY = 'helper-sw-warm'; // версія, для якої pdf.js і jsPDF уже прогріті в кеші
 const VERSION = process.env.NEXT_PUBLIC_SW_VERSION || 'dev';
 const UPDATE_EVERY = 60 * 60 * 1000; // планшет із PWA може бути відкритий днями — перевіряємо оновлення щогодини й при поверненні
 
 function swWanted() {
+  if (process.env.NEXT_PUBLIC_SW_OFF === '1') return false; // серверний вимикач (Vercel env), без консолі на пристрої
   let flag = null;
   try { flag = localStorage.getItem(FLAG); } catch (e) {}
   return process.env.NODE_ENV === 'production' ? flag !== '0' : flag === '1';
@@ -28,7 +33,16 @@ function warmCache(sw) {
     sw.postMessage({ type: 'CACHE_URLS', urls: [...new Set(urls)] });
   } catch (e) {}
   // pdf.js і jsPDF вантажаться динамічно лише при першому PDF — підтягуємо заздалегідь, щоб працювали офлайн.
-  preloadPdfLibs().catch(() => {});
+  // Один раз на версію: імпорт виконує ~700 КБ JS, на кожному запуску iPad це зайве.
+  // Лише коли сторінкою керує SW цієї ж версії: інакше чанки ляжуть у кеш старого SW, який видалить їх
+  // при оновленні, а позначка «прогріто» залишиться (перевірено в браузері: pdf-чанки зникали після «Оновити»).
+  let cur = false;
+  try { cur = new URL(sw.scriptURL).searchParams.get('v') === VERSION; } catch (e) {}
+  if (!cur) return;
+  let done = null;
+  try { done = localStorage.getItem(WARM_KEY); } catch (e) {}
+  if (done === VERSION) return;
+  preloadPdfLibs().then(rs => { if (rs.every(r => r.status === 'fulfilled')) { try { localStorage.setItem(WARM_KEY, VERSION); } catch (e) {} } }).catch(() => {});
 }
 
 export function useOnline() {
@@ -52,6 +66,8 @@ export function useSwUpdate() {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const sw = navigator.serviceWorker;
     if (!swWanted()) {
+      // TODO(push, ADR-0006 B2): перед unregister() відписатися від push — pushManager.getSubscription()?.unsubscribe()
+      // і DELETE свого рядка в push_subscriptions (якщо користувач увійшов). unregister() знищує підписку мовчки.
       sw.getRegistrations().then(rs => rs.forEach(r => { if ((r.active || r.waiting || r.installing || {}).scriptURL?.includes('/sw.js')) r.unregister(); })).catch(() => {});
       return;
     }
@@ -70,6 +86,7 @@ export function useSwUpdate() {
     const check = () => { if (document.visibilityState === 'visible' && regRef.current && navigator.onLine !== false) regRef.current.update().catch(() => {}); };
 
     sw.register('/sw.js?v=' + encodeURIComponent(VERSION), { scope: '/' }).then(reg => {
+      if (!alive) return; // ефект уже знято — не вішаємо слухачів і таймер, які ніхто не прибере
       regRef.current = reg; watch(reg);
       document.addEventListener('visibilitychange', check);
       iv = setInterval(check, UPDATE_EVERY);
