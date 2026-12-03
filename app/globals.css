@@ -2860,3 +2860,16 @@ input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)
   :root,:root[data-theme]{--surface:var(--opaque);--surface-hero:var(--opaque);--glass:var(--opaque);--glass-bd:var(--opaque-bd);--field:var(--opaque)}
   .nav,.sheet,.aip,.toast,.tmenu-l,.sheet.mpop,.a-menu{-webkit-backdrop-filter:none;backdrop-filter:none}
 }
+
+/* ---------- a11y-аудит «Скло» (audit/glass-a11y.md, G1–G4) ---------- */
+/* G1 (1.4.3): неактивні сегменти лежать прямо на градієнті — --on-grad2 замість --tx2 (світла: 3.08 → 5.0 у найгіршій точці) */
+.seg2 button:not([aria-pressed="true"]){color:var(--on-grad2)}
+/* G2 (1.4.3): телефон · Налаштування — опис розділу й «‹ Налаштування» прямо на градієнті (.setd-ph не всередині .setw.one) */
+.setd-ph .setd-s{color:var(--on-grad2);font-weight:500}
+.setd-ph .seth-b{color:var(--on-grad2);font-weight:600}
+/* G3 (1.4.3): скасований блок шкали має opacity .75 — текст --tx замість --tx2, щоб після згасання лишалось ≥ 4.5 */
+.tblk.cxl .tblk-n,.tblk.cxl .tblk-s{color:var(--tx)}
+/* G4 (2.4.11): фокус Tab-ом не ховається під плаваючим доком телефона (док ~80 px + поле 12) */
+@media (max-width:767px){html{scroll-padding-bottom:calc(112px + env(safe-area-inset-bottom))}}
+/* G8 (2.4.7): шапка дня Тижня — кільце фокуса всередині кнопки, бо .wk2 (overflow:hidden, радіус 28) обрізає зовнішній відступ 3 px */
+.wk2-ch:focus-visible{outline-offset:-3px}
