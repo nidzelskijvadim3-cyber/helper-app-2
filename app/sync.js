@@ -2,6 +2,7 @@
 import { collectRecords, diffLocal, mergeRemote, applyRecordsToState, hashStr, batchBySize } from './sync-core';
 import * as store from './store';
 import { nsKey, getActiveId } from './accounts';
+import { netFetch } from './neterr';
 
 const metaIO = {
   get: () => { try { return JSON.parse(localStorage.getItem(nsKey('helper-sync')) || '{}'); } catch (e) { return {}; } },
@@ -11,7 +12,8 @@ export const getSyncMeta = () => metaIO.get();
 export const setSyncOn = on => metaIO.set({ ...metaIO.get(), on });
 
 async function httpApi(body, pass) {
-  const r = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-pass': pass || '' }, body: JSON.stringify({ ...body, acc: getActiveId() }) });
+  // збій мережі → помилка з code 'net' (app/neterr.js); інші помилки лишаються помилками
+  const r = await netFetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-pass': pass || '' }, body: JSON.stringify({ ...body, acc: getActiveId() }) });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error(d.error || 'HTTP ' + r.status); e.code = r.status; throw e; }
   return d;

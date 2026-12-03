@@ -14,6 +14,7 @@ import { WeekView, MonthView, weekStart, addD as addDay } from './planviews';
 import { parseICS, expandICS, mergeICS } from './ics';
 import { localParse } from './qparse';
 import { PwaBar } from './pwa';
+import { isNetErr, syncStateOf } from './neterr';
 import { buildBackup, downloadBlob, backupName, inspectBackup, applyBackup, getBkMeta, setBkMeta } from './backup';
 import { SC, SC_GROUPS, scFind, inField, composing, oneKeysOn, setOneKeys, keyLabel, announce } from './shortcuts';
 import { normCard, needsNorm, preview as srsPreview, queue as srsQueue, nextUp, isLearned, resetCard, newCardFields, ivParts, NEW_PER_DAY } from './srs';
@@ -450,17 +451,18 @@ export default function Home() {
     stRef.current = { ...stRef.current, ...ns };
     setItems(ns.items); setNotes(ns.notes); setFolders(ns.folders); setCards(ns.cards); setTests(ns.tests); setCap(ns.cap); setStart(ns.start); if (ns.day) setDayS(normDay(ns.day)); setUi(ns.ui);
   };
-  // Офлайн: fetch падає з TypeError («Failed to fetch» / «Load failed» у Safari) — показуємо людський текст, а не технічний.
+  // Офлайн: мережеву помилку позначає sync.js (code 'net', app/neterr.js) — показуємо людський текст і не фарбуємо статус у «помилку».
+  // Будь-яка інша помилка (зокрема TypeError із коду синхронізації) лишається помилкою з червоною крапкою.
   const SYNC_OFF = "Немає мережі. Синхронізація продовжиться, щойно з’явиться зв’язок.";
-  const isOff = e => (typeof navigator !== 'undefined' && navigator.onLine === false) || (e instanceof TypeError && !e.code);
-  const syncErr = e => (e.code === 401 ? tr("Невірний пароль") : e.code === 503 ? tr("Сервер синхронізації не налаштований. Див. інструкцію.") : isOff(e) ? tr(SYNC_OFF) : (e.message || 'Error'));
-  const runSync = async () => {
+  const syncErr = e => (e.code === 401 ? tr("Невірний пароль") : e.code === 503 ? tr("Сервер синхронізації не налаштований. Див. інструкцію.") : isNetErr(e) ? tr(SYNC_OFF) : (e.message || 'Error'));
+  const runSync = async ({ manual = false } = {}) => {
     if (syncing.current) return;
-    // без мережі не пробуємо (подія 'online' сама запустить синхронізацію) і не фарбуємо статус у «помилку»
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) { setSy(s => ({ ...s, state: 'offline', msg: tr(SYNC_OFF) })); return; }
+    // автозапуск без мережі пропускаємо (подія 'online' сама запустить синхронізацію);
+    // ручний запуск пробує завжди: navigator.onLine на iOS ненадійний
+    if (!manual && typeof navigator !== 'undefined' && navigator.onLine === false) { setSy(s => ({ ...s, state: 'offline', msg: tr(SYNC_OFF) })); return; }
     syncing.current = true; setSy(s => ({ ...s, state: 'syncing', msg: '' }));
     try { await syncNow({ getState: () => stRef.current, setState: applySync, pass: localStorage.getItem('helper-pass') || '' }); setSy(s => ({ ...s, state: 'idle', last: Date.now(), msg: '' })); }
-    catch (e) { setSy(s => ({ ...s, state: isOff(e) ? 'offline' : 'error', msg: syncErr(e) })); }
+    catch (e) { setSy(s => ({ ...s, state: syncStateOf(e), msg: syncErr(e) })); }
     syncing.current = false;
   };
   const toggleSync = async () => {
@@ -1526,7 +1528,7 @@ export default function Home() {
         const cSync = <div className="card"><div className="sec">{tr("Синхронізація")}</div>
           <div className="sub" style={{ marginBottom: 10 }}>{sy.on ? tr("Увімкнено") : tr("Вимкнено")}{sy.last ? ', ' + tr("остання синхронізація") + ': ' + new Date(sy.last).toLocaleString(loc(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</div>
           {sy.msg && <div className="sub" role="alert" style={{ color: 'var(--wn)', marginBottom: 10 }}>{sy.msg}</div>}
-          <button className="btn2" onClick={() => { if (sy.on) runSync(); else toggleSync(); }} disabled={sy.state === 'syncing'}>{sy.state === 'syncing' ? tr("Синхронізую…") : tr("Синхронізувати зараз")}</button>
+          <button className="btn2" onClick={() => { if (sy.on) runSync({ manual: true }); else toggleSync(); }} disabled={sy.state === 'syncing'}>{sy.state === 'syncing' ? tr("Синхронізую…") : tr("Синхронізувати зараз")}</button>
           <button className={'tg' + (sy.on ? ' on' : '')} aria-pressed={sy.on} onClick={toggleSync}><span>{tr("Автосинхронізація")}</span><b>{sy.on ? '✓' : ''}</b></button></div>;
         /* резервна копія: один JSON-файл (записи, картки, тести, папки, нотатки, розмови, налаштування, документи зі сторінками) */
         // «Дані»: резервна копія + нагадування (синхронізація вимкнена і копії > 14 днів — та сама умова, що й крапка на аватарі)
