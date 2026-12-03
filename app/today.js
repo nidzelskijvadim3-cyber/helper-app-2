@@ -156,6 +156,7 @@ export default function Today(p) {
   const examSoon = exams.find(e => { const n = daysTo(e.due, today); return n === 0 || n === 1; });
   const planned = blocks.filter(b => b.kind === 'sug' && b.s >= nowMin).reduce((a, b) => a + b.e - b.s, 0);
   const firstRun = items.length === 0;
+  const durB = m => left(Math.round(m)).map(([v, u], k) => <span key={k}>{v}<small>{u}</small></span>);
   const left = m => (m < 60 ? [[m, tr("хв")]] : m % 60 ? [[Math.floor(m / 60), tr("год")], [m % 60, tr("хв")]] : [[m / 60, tr("год")]]);
   const inDur = m => (m < 60 ? tf("через {min} хв", { min: m }) : tf("через {dur}", { dur: fmtDur(m) }));
   const nextRow = nextEv && <div className="nw-next"><span className="tlbl">{tr("@next:Далі")}</span><span className="nw-nt"><b className="num">{hhmm(nextEv.s)}</b> · {nextEv.t}</span><span className="nw-in num">{inDur(nextEv.s - nowMin)}</span></div>;
@@ -256,12 +257,14 @@ export default function Today(p) {
     { ic: 'hide', label: tr("Сховати до завтра"), fn: () => hideAlarm(l) }
   ];
   const alarmText = l => (l.reason === 'dueTodayNoTime' ? tf("{name}: термін сьогодні, бракує ≈{dur}", { name: l.t, dur: fmtDur(l.leftMin) }) : tf("{name}: бракує ≈{dur} до терміну", { name: l.t, dur: fmtDur(l.leftMin) }));
+  // «Скло», раунд 2 (С-2): коротка фраза для картки «Бракує часу» — «Курсова: бракує ≈1 год до чт»
+  const alarmShort = l => (l.reason === 'dueTodayNoTime' ? alarmText(l) : tf("{name}: бракує ≈{dur} до {date}", { name: l.t, dur: fmtDur(l.leftMin), date: fmtDue(l.due, today) }));
   const alarmSub = l => (l.reason === 'dueTodayNoTime' ? tr("Сьогодні вільного часу вже немає") : tf("Термін: {date}", { date: fmtDate(l.due) }));
   const alarmOne = (l, inList) => {
     const mn = alarmMain(l), ask = extendAsk && extendAsk.id === l.id;
     return <div className={'alarm' + (inList ? ' in' : '')} key={'al' + l.id}>
       {!inList && <span className="alarm-i"><I n="alert" /></span>}
-      <div className="alarm-t"><div className="alarm-w">{inList ? alarmText(l) : tr("Бракує часу")}</div><div className="alarm-d num">{inList ? alarmSub(l) : alarmText(l) + ' · ' + alarmSub(l)}</div>
+      <div className="alarm-t"><div className="alarm-w">{inList ? alarmText(l) : tr("Бракує часу")}</div><div className="alarm-d num">{inList ? alarmSub(l) : alarmShort(l)}</div>
         {ask && <div className="alarm-ask" role="group" aria-label={tr("Вчитися довше сьогодні")}><p>{tf("Активні години вже закінчились. Продовжити до {time}?", { time: extendTo >= 1440 ? '24:00' : hhmm(extendTo) })}</p>
           <div className="alarm-a"><button className="tbtn pri" onClick={() => doExtend(l)}>{tf("Продовжити до {time}", { time: extendTo >= 1440 ? '24:00' : hhmm(extendTo) })}</button><button className="tbtn" onClick={() => setExtendAsk(null)}>{tr("Не сьогодні")}</button></div></div>}
       </div>
@@ -274,7 +277,7 @@ export default function Today(p) {
   else if (alarms.length) alarm = <div className="alarm-g">
     <button className="alarm alarm-h" aria-expanded={alarmOpen} onClick={() => setAlarmOpen(!alarmOpen)}><span className="alarm-i"><I n="alert" /></span>
       <span className="alarm-t"><span className="alarm-w">{alarms.length === 1 ? tr("Бракує часу") : tfp(alarms.length, ["Бракує часу на {n} задачу", "Бракує часу на {n} задачі", "Бракує часу на {n} задач"], { n: alarms.length })}</span>
-        <span className="alarm-d num">{alarms.length === 1 ? alarmText(alarms[0]) : alarms.map(a => a.t).join(' · ')}</span></span><I n={alarmOpen ? 'dn' : 'r'} /></button>
+        <span className="alarm-d num">{alarms.length === 1 ? alarmShort(alarms[0]) : alarms.map(a => a.t).join(' · ')}</span></span><I n={alarmOpen ? 'dn' : 'r'} /></button>
     {alarmOpen && alarms.map(l => alarmOne(l, true))}</div>;
 
   // ===== Задачі =====
@@ -293,18 +296,21 @@ export default function Today(p) {
   const hidden = rowsAll.length - rows.length;
   const taskRow = (i, g) => {
     const b = blockOf.get(i.id), tm = isTime(i.time) ? i.time : b ? hhmm(b.s) : '', done = isDoneToday(i);
-    const meta = [];
-    if (g === 'od') meta.push(<span key="od" className="od"><I n="alert" s={14} />{tf("прострочено {date}", { date: fmtDue(i.due, today) })}</span>);
-    if (tm) meta.push(<b key="tm" className="num">{tm}</b>);
-    if (b && b.part) meta.push(<span key="pt">{tf("частина {part}", { part: b.part })}</span>);
-    if (Number(i.h) > 0 && normA(i.area) === 'study') meta.push(<span key="h" className="num">{fmtDur(Number(i.h) * 60)}</span>);
-    meta.push(<span key="a" className="tcat"><Dot a={i.area} />{tr(AREA[normA(i.area)])}</span>);
-    if (!isRep(i) && i.due && g !== 'od' && !(isT && !planMode && i.due === today)) meta.push(<span key="d">{i.due === today ? tr("сьогодні") : tf("до {date}", { date: fmtDue(i.due, today) })}</span>);
-    if (isRep(i)) meta.push(<span key="r" className="trep"><I n="rep" s={14} />{tr(REPS[i.repeat] || '')}</span>);
+    // «Скло», раунд 2 (visual-qa С-1): максимум 2 мети за пріоритетом — прострочено → час → термін (лише без часу) → тривалість.
+    // Сфера: на «Сьогодні» лише точка, назва — прихованим текстом для скринрідера; у «План · День» — як і раніше, мета.
+    const cand = [];
+    if (g === 'od') cand.push(<span key="od" className="od"><I n="alert" s={14} />{tf("прострочено {date}", { date: fmtDue(i.due, today) })}</span>);
+    if (tm) cand.push(<b key="tm" className="num">{tm}</b>);
+    if (!tm && !isRep(i) && i.due && g !== 'od' && !(isT && i.due === today)) cand.push(<span key="d">{i.due === today ? tr("сьогодні") : tf("до {date}", { date: fmtDue(i.due, today) })}</span>);
+    if (Number(i.h) > 0 && normA(i.area) === 'study') cand.push(<span key="h" className="num">{fmtDur(Number(i.h) * 60)}</span>);
+    if (isRep(i)) cand.push(<span key="r" className="trep" title={tr(REPS[i.repeat] || '')}><I n="rep" s={14} /><span className="vh">{tr(REPS[i.repeat] || '')}</span></span>);
+    if (planMode) cand.push(<span key="a" className="tcat"><Dot a={i.area} />{tr(AREA[normA(i.area)])}</span>);
+    const meta = cand.slice(0, 2);
     if (Number(i.pri) === 2) meta.push(<span key="p" className="imp">{tr("Важливо")}</span>);
+    const areaDot = !planMode && <span className="tkr-a"><Dot a={i.area} /><span className="vh">{tr(AREA[normA(i.area)])}</span></span>;
     return <div className={'tkr' + (done ? ' done' : '') + (newIds && newIds.has(i.id) ? ' hl' : '')} key={g + i.id}>
       <Ck label={i.t} checked={done} onChange={() => tog(i.id, D)} />
-      <button className="tkr-b" onClick={() => onEdit(i)}><span className="tkr-n">{i.t}</span><span className="tkr-m">{meta.flatMap((x, k) => (k ? [<span key={'s' + k} className="sep" aria-hidden="true">·</span>, x] : [x]))}</span></button>
+      <button className="tkr-b" onClick={() => onEdit(i)}><span className="tkr-n">{i.t}</span><span className="tkr-m">{areaDot}{meta.flatMap((x, k) => (k ? [<span key={'s' + k} className="sep" aria-hidden="true">·</span>, x] : [x]))}</span></button>
       <Menu label={tr("Ще дії") + ': ' + i.t} items={[
         !isRep(i) && { ic: 'arrow', label: tr("Перенести на завтра"), fn: keepFocus(() => moveTo(i, addD(today, 1), tr("Перенесено на завтра"))) },
         !isRep(i) && { ic: 'cal', label: tr("Перенести на тиждень"), fn: keepFocus(() => moveTo(i, addD(i.due && i.due > today ? i.due : today, 7))) },
@@ -367,6 +373,22 @@ export default function Today(p) {
   const exN = nextExam ? daysTo(nextExam.due, today) : 0;
   // a11y G7 (2.5.3 Label in Name): ім'я плитки = видимий текст у тому ж порядку, щоб голосове керування («Натисни 5 днів…», «Повторити») спрацьовувало
   const exLbl = nextExam ? (exN >= 2 ? exN + ' ' + tr(plural(exN, "день", "дні", "днів")) : exN === 0 ? tr("сьогодні") : tr("завтра")) + ' ' + tr("до іспиту") + ': ' + examName(nextExam.t) : '';
+  // «Скло», раунд 2 (В-2): «Далі сьогодні» — час · назва · підпис; запропоновані блоки — пунктир. Без нових даних: ті самі події й блоки плану.
+  const upNext = [...timedEv.filter(e => !e.cxl && e.s > nowMin && !(curEv && e.id === curEv.id)), ...blocks.filter(b => !b.done && b.e > nowMin && !(curBl && b.id === curBl.id && b.s === curBl.s))]
+    .sort((a, b) => a.s - b.s).slice(0, 5);
+  const nextList = <section className="card nx2" aria-labelledby="nx2-h">
+    <div className="tsh"><h2 className="disp t3" id="nx2-h">{tr("Далі сьогодні")}</h2></div>
+    {upNext.length === 0 ? <p className="cap nx2-e">{after ? tr("День завершено") : tr("Подій на сьогодні більше немає")}</p>
+      : <ol className="nx2-l">{upNext.map(b => {
+        const sug = b.kind === 'sug', ex = b.kind === 'exam', it = byId.get(b.id);
+        const sub = sug ? [tr("запропоновано"), fmtDur(b.e - b.s), b.part && '(' + b.part + ')'].filter(Boolean).join(' · ') : [evNote(b), b.kind === 'task' && fmtDur(b.e - b.s)].filter(Boolean).join(' · ');
+        return <li key={b.kind + b.id + '-' + b.s} className={'nx2-i' + (sug ? ' sug' : '')}>
+          <button className="nx2-b" onClick={() => it && onEdit(it)}>
+            <span className="nx2-dot" aria-hidden="true" />
+            <span className="nx2-t"><span className="nx2-n"><b className="num">{hhmm(b.s)}</b> · {ex && !examHasWord(b.t) ? tr("Іспит") + ': ' : ''}{b.t}</span>{sub && <span className={'nx2-s' + (sug ? ' acc' : '')}>{sub}</span>}</span>
+          </button></li>; })}</ol>}
+  </section>;
+
   const also = (nextExam || revN > 0 || dismissedN > 0) && <section className="also2" aria-labelledby="also-h">
     <h2 className="tlbl" id="also-h">{tr("Не забути")}</h2>
     <div className="also2-l">
@@ -383,18 +405,19 @@ export default function Today(p) {
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
   const dateLbl = cap1(now.toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' }));
   return <div className={'today' + (planMode ? ' plan-day' : '')}>
-    {!planMode && <header className="td-hd"><div><p className="td-eb num">{dateLbl}{wide ? ' · ' + tf("тиждень {n}", { n: isoWeek(now) }) : ''}</p><h1 className="disp">{tr("Сьогодні")}</h1></div>
+    {!planMode && <header className="td-hd"><div><p className="td-eb num">{dateLbl}</p><h1 className="disp">{tr("Сьогодні")}</h1></div>
       {offline && <span className="offp"><I n="cloud" s={16} />{tr("Офлайн")}</span>}</header>}
     <div className="td-grid">
       {planMode ? <section className="card td-sum td-stats">
         {/* a11y G6: підсумок дня — текстом для скринрідера (aria-label на section без видимого для AT вмісту читається не всюди) */}
         <p className="vh">{[tfp(liveEv.length, ["{n} подія", "{n} події", "{n} подій"]), day0 && tf("вільно {dur}", { dur: fmtDur(day0.freeMin) }), day0 && (day0.limitMin > 0 ? tf("навчання {x} з {y}", { x: fmtDur(day0.studyMin), y: fmtDur(day0.limitMin) }) : tr("Вихідний")), D < today && tr("Минулий день")].filter(Boolean).join(' · ')}</p>
         <div aria-hidden="true"><b className="num">{liveEv.length}</b><span>{tr(plural(liveEv.length, "подія", "події", "подій"))}</span></div>
-        {day0 && <div aria-hidden="true"><b className="num">{fmtDur(day0.freeMin)}</b><span>{tr("вільно")}</span></div>}
-        {day0 && <div aria-hidden="true">{day0.limitMin > 0 ? <><b className="num">{fmtDur(day0.studyMin)}</b><span>{tf("навчання з {y}", { y: fmtDur(day0.limitMin) })}</span></> : <b>{tr("Вихідний")}</b>}</div>}
+        {day0 && <div aria-hidden="true"><b className="num">{durB(day0.freeMin)}</b><span>{tr("вільно")}</span></div>}
+        {day0 && <div aria-hidden="true">{day0.limitMin > 0 ? <><b className="num">{durB(day0.studyMin)}</b><span>{tf("навчання з {y}", { y: fmtDur(day0.limitMin) })}</span></> : <b>{tr("Вихідний")}</b>}</div>}
         {D < today && <p className="cap td-past" aria-hidden="true">{tr("Минулий день")}</p>}
       </section>
         : <div className="td-now">{now1}</div>}
+      {also && !planMode && <div className="td-also">{also}</div>}
       {alarm && <div className="td-alarm">{alarm}</div>}
       <section className="td-tasks" aria-labelledby="tk-h">
         <div className="tsh"><h2 className="disp t3" id="tk-h">{tr("Задачі")}</h2>{total > 0 && <><span className="tcnt num" aria-label={tf("Виконано: {n}", { n: doneT.length }) + ' ' + tr("з") + ' ' + total}>{tf("{done} з {total}", { done: doneT.length, total })}</span><span className="pbar" aria-hidden="true"><i style={{ width: Math.round(doneT.length / total * 100) + '%' }} /></span></>}</div>
@@ -412,8 +435,7 @@ export default function Today(p) {
         </div>}
         {doneOpen && <div className="tlist">{doneT.map(i => taskRow(i, 'dn'))}</div>}
       </section>
-      <div className="td-tl">{timeline}</div>
-      {also && !planMode && <div className="td-also">{also}</div>}
+      <div className="td-tl">{planMode ? timeline : nextList}</div>
     </div>
   </div>;
 }
@@ -475,6 +497,7 @@ export function QuickAdd(p) {
     const msg = !it.due ? tr("Додано без дати") : x.ev || it.time ? tf("Додано на {date} о {time}", { date: it.due === today ? tr("сьогодні") : fmtDate(it.due), time: it.time }) : tf("Додано на {date}", { date: it.due === today ? tr("сьогодні") : fmtDate(it.due) });
     setToast({ text: msg, undo: () => setItems(its => its.filter(i => i.id !== id)) });
     reset();
+    if (p.onAdded) { p.onAdded(it); return; } // лист «Нова задача» (iPad) закривається після додавання
     if (inp.current) inp.current.focus();
   };
   const chip = (k, body, opt = {}) => <span key={k} className={'qchip' + (opt.wn ? ' wn' : '')}>{body}{opt.x && <button className="qchip-x" aria-label={tf("Прибрати: {name}", { name: opt.name })} onClick={opt.x}><I n="x" s={14} /></button>}</span>;
@@ -496,8 +519,8 @@ export function QuickAdd(p) {
   const has = !!text.trim();
   return <div className="qa2">
     <div className={'qa2-f' + (focus ? ' focus' : '') + (err ? ' err' : '')}>
-      <label className="vh" htmlFor="qa-today">{tr("Додати задачу або подію")}</label>
-      <input id="qa-today" ref={inp} value={text} placeholder={tr("Додати задачу або подію")} autoComplete="off" enterKeyHint="done"
+      <label className="vh" htmlFor={p.inputId || 'qa-today'}>{tr("Додати задачу або подію")}</label>
+      <input id={p.inputId || 'qa-today'} ref={inp} autoFocus={!!p.autoFocus} value={text} placeholder={tr("Додати задачу або подію")} autoComplete="off" enterKeyHint="done"
         aria-invalid={err || undefined} aria-describedby={err ? 'qa-err' : showHint ? 'qa-hint' : undefined}
         onChange={e => { setText(e.target.value); setErr(false); if (!e.target.value.trim()) setOv({}); }}
         onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}

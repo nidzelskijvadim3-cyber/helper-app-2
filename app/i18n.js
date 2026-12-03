@@ -1337,6 +1337,8 @@ export const DE = {
  "Минулий день": "Vergangener Tag",
  "вільно": "frei",
  "навчання з {y}": "Lernen von {y}",
+ "Далі сьогодні": "Heute als Nächstes",
+ "{name}: бракує ≈{dur} до {date}": "{name}: bis {date} fehlen ≈{dur}",
  "На цей день задач немає": "Keine Aufgaben an diesem Tag",
  "З часом": "Mit Uhrzeit",
  "{n} подія": "{n} Termin",

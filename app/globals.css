@@ -7,8 +7,8 @@
    Шрифт: Inter для всього (--ff-ui задає next/font у app/layout.js), ваги 400/500/600. */
 :root{
   /* поверхні */
-  --bg:#141129;--surface:rgba(26,22,52,.70);--panel:#2C2560;--fill:#2C2560;--bd:rgba(255,255,255,.14);--bd2:rgba(255,255,255,.09);--bd-field:#7F79A8;
-  --surface-hero:rgba(35,29,72,.80);--glass-bd:rgba(255,255,255,.10);--surface-solid:#221D44;--field:rgba(255,255,255,.06);--seg-track:rgba(255,255,255,.07); /* нове */
+  --bg:#141129;--surface:rgba(26,22,52,.70);--panel:#1C1838;--fill:#2C2560;--bd:rgba(255,255,255,.14);--bd2:rgba(255,255,255,.09);--bd-field:#7F79A8;
+  --surface-hero:rgba(35,29,72,.80);--glass-bd:rgba(255,255,255,.10);--surface-solid:#1C1838;--field:rgba(255,255,255,.06);--seg-track:rgba(255,255,255,.07); /* нове */
   --glass-fb:#1C1838;--glass-fb-bd:rgba(255,255,255,.14);--opaque:#221D44;--opaque-bd:rgba(255,255,255,.18); /* нове: без blur / reduced-transparency */
   --bg-grad:radial-gradient(60% 40% at 0% 0%,#5C2A66 0%,rgba(92,42,102,0) 72%),radial-gradient(60% 45% at 100% 12%,#203F86 0%,rgba(32,63,134,0) 72%),radial-gradient(65% 45% at 8% 70%,#3C2C8E 0%,rgba(60,44,142,0) 72%),radial-gradient(60% 45% at 100% 100%,#5C3A2C 0%,rgba(92,58,44,0) 72%),#141129; /* нове */
   /* текст (третій рівень прибрано: --tx3 = --tx2) */
@@ -82,7 +82,7 @@
   --on-grad:#18152E;--on-grad2:#2B2648;--chk:#6C6789;
   --accent:#5B3BE8;--on-accent:#FFFFFF;--accent-tx:#4527C9;--accent-soft:rgba(91,59,232,.10);--accent-bd:rgba(91,59,232,.30);--accent-card:var(--surface-hero);--accent-hover:#4A2BD6;--accent-press:#3D20B8;
   --accent-soft2:rgba(91,59,232,.16);--ring-track:rgba(91,59,232,.14);
-  --ok:#17663A;--on-ok:#FFFFFF;--ok-tx:#17663A;--wn:#B4173F;--wn-soft:#FBE3EA;
+  --ok:#17663A;--on-ok:#FFFFFF;--ok-tx:#17663A;--wn:#A8143A;--wn-soft:#FBE3EA;
   --paper:#FFFFFF;--paper-line:#DDD8CE;--paper-ink:#3A372F;--desk:#DCD5F0;--sel:#1F5FD6;
   --segon:#FFFFFF;--selection-bg:rgba(91,59,232,.22);--scrim:rgba(24,21,46,.32);
   --c-study:#3451D1;--c-study-bg:#DEE5FF;--c-study-sub:#2A3FA6;--c-work:#0B7A6E;--c-work-bg:#D3EFEA;--c-work-sub:#0A5A52;--c-personal:#B02C7E;--c-personal-bg:#F8DDEE;--c-personal-sub:#86205F;--c-health:#2F7D32;--c-health-bg:#DCEFDC;--c-health-sub:#245F27;--c-home:#A15C00;--c-home-bg:#F8E8D0;--c-home-sub:#774300;
@@ -99,7 +99,7 @@
   --on-grad:#18152E;--on-grad2:#2B2648;--chk:#6C6789;
   --accent:#5B3BE8;--on-accent:#FFFFFF;--accent-tx:#4527C9;--accent-soft:rgba(91,59,232,.10);--accent-bd:rgba(91,59,232,.30);--accent-card:var(--surface-hero);--accent-hover:#4A2BD6;--accent-press:#3D20B8;
   --accent-soft2:rgba(91,59,232,.16);--ring-track:rgba(91,59,232,.14);
-  --ok:#17663A;--on-ok:#FFFFFF;--ok-tx:#17663A;--wn:#B4173F;--wn-soft:#FBE3EA;
+  --ok:#17663A;--on-ok:#FFFFFF;--ok-tx:#17663A;--wn:#A8143A;--wn-soft:#FBE3EA;
   --paper:#FFFFFF;--paper-line:#DDD8CE;--paper-ink:#3A372F;--desk:#DCD5F0;--sel:#1F5FD6;
   --segon:#FFFFFF;--selection-bg:rgba(91,59,232,.22);--scrim:rgba(24,21,46,.32);
   --c-study:#3451D1;--c-study-bg:#DEE5FF;--c-study-sub:#2A3FA6;--c-work:#0B7A6E;--c-work-bg:#D3EFEA;--c-work-sub:#0A5A52;--c-personal:#B02C7E;--c-personal-bg:#F8DDEE;--c-personal-sub:#86205F;--c-health:#2F7D32;--c-health-bg:#DCEFDC;--c-health-sub:#245F27;--c-home:#A15C00;--c-home-bg:#F8E8D0;--c-home-sub:#774300;
@@ -2654,7 +2654,7 @@ input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)
 .at-t{font-size:var(--fs-sm);font-weight:600;line-height:1.3;color:var(--tx);overflow-wrap:anywhere}
 .at-go{display:inline-flex;align-items:center;gap:4px;height:36px;padding:0 14px;border-radius:var(--r-pill);box-shadow:inset 0 0 0 1.5px var(--accent);color:var(--accent-tx);font-size:var(--fs-cap);font-weight:600;flex-direction:row-reverse}
 .at-go .ti{color:var(--accent-tx)}
-@container region (max-width:599px){.atile.cr .wi{display:none}.atile{justify-content:flex-start}}
+@container region (max-width:599px){.atile .wi{display:none}.atile{justify-content:flex-start;min-height:96px;gap:var(--s-2)}.at-n{font-size:36px}}
 @media (hover:hover){.atile:hover{background:var(--surface-hero)}}
 /* шкала дня */
 .tl2{background:var(--surface)}
@@ -2669,7 +2669,7 @@ input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)
 .tl2-now{background:var(--accent)}
 .tl2-free{color:var(--tx2)}
 /* телефон: порядок — герой, «Бракує часу», задачі, плитки, шкала */
-.td-grid{grid-template-areas:"now" "alarm" "tasks" "also" "tl";gap:var(--s-3)}
+.td-grid{grid-template-areas:"now" "also" "alarm" "tasks" "tl";gap:var(--s-3)}
 .td-also{margin-top:0}
 .td-hd{padding-right:64px}
 /* iPad (область ≥ 600): більший герой */
@@ -2851,6 +2851,143 @@ input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)
 /* телефон: герой «Зараз» — кільце 96, назва переноситься по словах */
 .nw-hero .nw-name{overflow-wrap:break-word;-webkit-hyphens:auto;hyphens:auto}
 @container region (max-width:599px){.nw-hero{gap:var(--s-4)}.ring{width:96px;height:96px}.ring-v b{font-size:32px}.ring-v.two b{font-size:20px}.ring-v>span{font-size:12px}}
+
+
+/* =====================================================================
+   «Скло» · раунд 2 (audit/glass-visual-qa.md G-xx / С-x / В-x, audit/glass-a11y.md Nx)
+   ===================================================================== */
+/* --- С-1 / G-01 / G-02: рядок задачі — точка сфери перед метою, «⋯» тихіше --- */
+.tkr-a{display:inline-flex;align-items:center;margin-right:2px}
+.tkr-m .trep .ti{color:var(--tx2)}
+.tkr .tmenu .tib{color:var(--tx2)}
+.tkr .tmenu .tib .ti{width:18px;height:18px}
+@media (hover:hover){
+  .tkr .tmenu .tib{opacity:0;transition:opacity var(--dur-1) linear}
+  .tkr:hover .tmenu .tib,.tkr:focus-within .tmenu .tib,.tkr .tmenu .tib[aria-expanded="true"]{opacity:1}
+}
+/* G-03 / G-15: неактивну «Додати» в полі ховаємо, поки поле порожнє (Enter працює); у листі «Нова задача» кнопка лишається */
+.qa2-f .tbtn:disabled{display:none}
+.nq .qa2-f .tbtn:disabled{display:inline-flex}
+/* --- В-2: «Далі сьогодні» --- */
+.nx2{display:flex;flex-direction:column}
+.nx2-l{list-style:none;margin:0;padding:0;position:relative}
+.nx2-l::before{content:"";position:absolute;left:21px;top:22px;bottom:22px;width:2px;background:var(--bd)}
+.nx2-i{position:relative}
+.nx2-b{display:flex;align-items:flex-start;gap:var(--s-4);width:100%;min-height:64px;padding:12px 8px 12px 14px;border:0;border-radius:16px;background:none;color:var(--tx);text-align:left;font:inherit;cursor:pointer}
+@media (hover:hover){.nx2-b:hover{background:var(--hover)}}
+.nx2-b:active{background:var(--press)}
+.nx2-dot{position:relative;z-index:1;flex:none;width:16px;height:16px;margin-top:3px;border-radius:50%;background:var(--surface-solid);border:2px solid var(--tx)}
+.nx2-i.sug .nx2-dot{border-style:dashed;border-color:var(--accent-tx)}
+.nx2-t{display:flex;flex-direction:column;gap:2px;min-width:0}
+.nx2-n{font-size:var(--fs-body);font-weight:500;line-height:1.3;overflow-wrap:break-word}
+.nx2-n b{font-weight:600}
+.nx2-s{font-size:var(--fs-cap);font-weight:500;color:var(--tx2)}
+.nx2-s.acc{color:var(--accent-tx);font-weight:600}
+.nx2-e{margin:0}
+@container region (min-width:600px){.nx2-n{font-size:18px}.nx2-s{font-size:var(--fs-sm)}.nx2-b{min-height:76px}}
+/* --- С-2 / G-04 / G-14: «Бракує часу» — скляна картка; червоні лише іконка в плашці й слово --- */
+.alarm{background:var(--surface);border:var(--line) solid var(--glass-bd);border-radius:var(--r-lg);box-shadow:var(--shadow-card);padding:10px 10px 10px 12px}
+.alarm-i{width:40px;height:40px;border-radius:14px;display:grid;place-items:center;background:var(--wn-soft);color:var(--wn)}
+.alarm-d{color:var(--tx);font-size:var(--fs-cap)}
+.alarm.in{background:transparent;border:0;box-shadow:none;padding-left:64px}
+.alarm-g{border-radius:var(--r-lg)}
+.alarm-h>.ti{color:var(--tx2)}
+@media (max-width:599px){
+  /* телефон: один рядок «Бракує часу …» + шеврон; деталі — для скринрідера й після розгортання */
+  .alarm-h .alarm-d{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .alarm-h{min-height:56px}
+  .alarm-h .alarm-w{white-space:nowrap}
+}
+/* --- G-13: телефон — плашка «Далі» в один рядок, «через …» прибрано (є в aria-label героя) --- */
+@container region (max-width:599px){
+  .nw-next{flex-wrap:nowrap;min-height:48px;padding:0 var(--s-3) 0 var(--s-4);font-size:var(--fs-sm)}
+  .nw-nt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .nw-in{display:none}
+  .nw-next .tlbl{font-size:var(--fs-sm)}
+}
+/* --- G-12 / С-10: середня область iPad — плитки горизонтальні й низькі --- */
+@container region (min-width:600px) and (max-width:1099px){
+  .atile{flex-direction:row;align-items:center;min-height:96px;padding:var(--s-4) var(--s-5);gap:var(--s-4)}
+  .at-n{font-size:40px;font-weight:500}
+  .at-n.at-w{font-size:24px}
+  .at-t{font-size:var(--fs-sm)}
+  .atile .at-b{flex:1}
+  .atile.cr .wi{display:none}
+}
+.atile .at-t{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* --- G-17: герой «План · День» — цифри з дрібними одиницями, без переносу --- */
+.td-stats b{white-space:nowrap;display:flex;align-items:baseline;gap:6px}
+.td-stats>div>span{font-size:var(--fs-cap)}
+.td-stats b span{font-size:inherit;font-weight:inherit;color:var(--tx)}
+.td-stats b small{font-size:15px;font-weight:500;color:var(--tx2);margin-left:3px;letter-spacing:0}
+@container region (min-width:600px){.td-stats>div>span{font-size:var(--fs-sm)}}
+@media (max-width:599px){.td-stats b{font-size:20px;gap:3px}}
+/* G-05 / G-20: строка статистики в шапці шкали повторює героя */
+.plan-day .tl2 .tcnt{display:none}
+/* G-06: шкала — плавне згасання зверху й знизу замість зрізу */
+.tl2-sc{-webkit-mask-image:linear-gradient(transparent,#000 14px,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(transparent,#000 14px,#000 calc(100% - 20px),transparent)}
+/* G-07: лінія «зараз» не перекреслює текст поточного блока */
+.tblk.is-cur{z-index:4;background:var(--surface-solid);box-shadow:inset 0 0 0 1.5px var(--accent)}
+/* --- G-19 / N4: «Сьогодні» в шапці Плану на поточному періоді — вибраний стан --- */
+.ph2 .dnav-t.on{background:var(--accent-soft);color:var(--accent-tx);border-color:transparent;box-shadow:none;cursor:default}
+/* G-26: «+ Задача» — основна дія Плану */
+.ph2-add{background:var(--accent)!important;color:var(--on-accent)!important;border-color:var(--accent)!important}
+@media (hover:hover){.ph2-add:hover{background:var(--accent-hover)!important}}
+@media (max-width:599px){.ph2-add{display:none!important}.ph2-t h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:22px}}
+/* G-33: у панелі дня Місяця дія тонова (основна — у шапці) */
+.mpan-a .tbtn.pri{background:var(--accent-soft);border-color:transparent;color:var(--accent-tx)}
+/* G-25: день тижня з великої */
+.wk2-ch .tlbl::first-letter,.mo2-wd .tlbl::first-letter{text-transform:uppercase}
+/* --- В-5 / G-30: Місяць без смуг завантаження й «вихідний»; легенда — у склі (N9) --- */
+.mc2-lb,.mc2-off{display:none}
+.mo2-lg>span:has(.lg-bar){display:none}
+.mo2-lg{display:inline-flex;padding:10px 16px;border:var(--line) solid var(--glass-bd);border-radius:var(--r-pill);background:var(--surface);color:var(--tx2)}
+/* G-29: назва іспиту в клітинці — з трикрапкою */
+.mc2-ex{min-width:0;max-width:100%}
+.mc2-ext{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* --- N3: «Усі» — поле швидкого вводу в скляній картці, як на «Сьогодні» --- */
+.all-qa{padding:var(--s-4) var(--s-5);border:var(--line) solid var(--glass-bd);border-radius:var(--r-card);background:var(--surface);box-shadow:var(--shadow-card)}
+/* --- N5: ручка ширини панелі Помічника всередині панелі --- */
+.aip-grip{left:0;width:16px}
+.aip-grip i{width:4px}
+/* --- N7: цілі ≥ 44 --- */
+.a-seg button{height:44px}
+.a-chip button{width:44px}
+.mc-x{width:44px;height:44px;right:-10px;bottom:-10px}
+.msh .lnk{min-height:44px;padding:0 10px;display:inline-flex;align-items:center}
+.wkl-r{min-height:52px}
+/* --- N8: фокус поля Помічника 2 px --- */
+.a-box:focus-within{border-color:transparent;box-shadow:inset 0 0 0 2px var(--accent-tx)}
+/* G-47: сегмент «Чат / Репетитор» — ті самі токени, що й інші сегменти */
+.a-seg{background:var(--seg-track);border:0;border-radius:var(--r-pill);padding:4px}
+.a-seg button{border-radius:var(--r-pill)}
+.a-seg button[aria-pressed="true"]{background:var(--segon);color:var(--tx);box-shadow:0 1px 4px rgba(24,21,46,.10)}
+/* --- G-41 / С-8: повторення без капсу; G-42 трек прогресу; G-43 без підкладки під оцінками --- */
+.flbl{text-transform:none;letter-spacing:0;font-size:var(--fs-cap);color:var(--tx2)}
+.nvpg{background:var(--ring-track)}
+.nvpg i{background:var(--accent)}
+.rvs-g,.rvs-a{background:none;box-shadow:none}
+/* --- G-51: значення в бічному меню Налаштувань сховані --- */
+.setn-v{display:none}
+/* --- G-52 / С-9: «Мій день» без картки в картці --- */
+.setw.two .setd .card{background:none;border:0;box-shadow:none;padding:0}
+.setw.two .setd .card+.card{margin-top:var(--s-6);padding-top:var(--s-6);border-top:var(--line) solid var(--bd2);border-radius:0}
+/* G-53: нагадування про копію — нейтральний тон, не помилка */
+.bk-rem{background:var(--accent-soft)!important;color:var(--tx)!important}
+/* --- G-23: на телефоні під FAB і доком лишається місце --- */
+@media (max-width:767px){.wrap{padding-bottom:calc(180px + env(safe-area-inset-bottom))}}
+/* --- «Нова задача» (iPad, В-1): швидке поле першим --- */
+.nq{margin-bottom:var(--s-2)}
+.nq .qa2-f{height:60px}
+.nq .qa2-f input{font-size:18px}
+.sheet .more{margin-top:var(--s-3)}
+/* коли є чипи розбору, повна форма відкривається через «Більше полів» (з підставленими даними) — другий перемикач не показуємо */
+.nq:has(.qa2-chips)~.more{display:none}
+/* --- G-50: аватар у Налаштуваннях блимав — загальний клас .cur (каретка) дає анімацію bl; для аватара її вимкнено --- */
+.me.cur{animation:none;vertical-align:baseline}
+/* --- G-59: чорний зразок у темній палітрі редактора --- */
+:root:not([data-theme="light"]) .ftb .fav i{box-shadow:inset 0 0 0 1.5px var(--tx2)}
+@media(prefers-color-scheme:light){:root[data-theme="auto"] .ftb .fav i{box-shadow:inset 0 0 0 1.5px #7C818A}}
 
 /* ---------- запасний вигляд ---------- */
 @supports not ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px))){

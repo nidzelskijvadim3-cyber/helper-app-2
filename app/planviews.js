@@ -157,7 +157,7 @@ export function MonthView({ items, plan, now, cm, sel, setSel, onDay, onEdit, on
       onClick={() => setSel(d)} onDoubleClick={() => onDay(d)}>
       <span className="mc2-d num">{+d.slice(8)}</span>
       {dots.length > 0 && <span className="mc2-dots" aria-hidden="true">{dots.map(t => <Dot key={t.id} a={t.area} />)}{more > 0 && <span className="num">+{more}</span>}</span>}
-      {ex.length > 0 && <span className="mc2-ex" aria-hidden="true"><span className="dia" />{ex[0].t.split(/[\s:(]/)[0].slice(0, 10)}</span>}
+      {ex.length > 0 && <span className="mc2-ex" aria-hidden="true"><span className="dia" /><span className="mc2-ext">{ex[0].t.split(/[\s:(]/)[0].slice(0, 10)}</span></span>}
       {dd.load === 'over' && <span className="mc2-ov" aria-hidden="true"><I n="alert" s={14} /></span>}
       {pd && pd.off && inM(d) && <span className="mc2-off" aria-hidden="true">{tr("@load:Вихідний").toLowerCase()}</span>}
       {pd && !pd.off && pd.limitMin > 0 && inM(d) && <span className={'mc2-lb' + (dd.load === 'over' ? ' over' : '')} aria-hidden="true"><i style={{ width: pct + '%' }} /></span>}

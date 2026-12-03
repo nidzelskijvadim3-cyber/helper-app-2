@@ -2831,7 +2831,7 @@ export default function Materials({ folders, notes, fview, setFview, onOpenNote,
 
         {searching && wide && <section className="msec mres" aria-labelledby="m-res"><h2 className="msh-t" id="m-res">{tr("Результати")}: {found.length}</h2>{found.length ? listing(found, 'list') : <p className="mempty">{tr("Нічого не знайдено за")} «{q.trim()}»</p>}</section>}
         {fview == null && !(searching && wide) && (needle && !wide ? <section className="msec" aria-label={tr("Результати пошуку")}>{found.length ? listing(found) : <p className="mempty">{tr("Нічого не знайдено.")}</p>}</section> : <>
-          {!mats.length && !folders.length && <div className="mempty"><p>{tr("Тут будуть ваші зошити, дошки, нотатки й фото.")}</p><p className="sub">{tr("Створіть перший матеріал або папку.")}</p></div>}
+          {/* G-34: на iPad папки в «Нещодавні» не показуються — порожній стан, коли немає матеріалів */}{!mats.length && (!folders.length || wide) && <div className="mempty"><p>{tr("Тут будуть ваші зошити, дошки, нотатки й фото.")}</p><p className="sub">{tr("Створіть перший матеріал або папку.")}</p></div>}
           {recents.length > 0 && <section className="msec" aria-labelledby="m-rec">
             <div className="msh phone-only"><h2 className="msh-t" id="m-rec">{tr("Нещодавні")}</h2><button className="lnk" onClick={() => setFview('all')}>{tr("Усі")}</button></div>
             <div className="mrow phone-only">{recents.map(card)}</div>
