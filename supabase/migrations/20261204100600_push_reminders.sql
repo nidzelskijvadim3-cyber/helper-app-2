@@ -57,6 +57,11 @@ set search_path = ''
 as $$
 begin
   perform pg_advisory_xact_lock(hashtextextended('push_subs:' || new.user_id::text, 0));
+  -- F-1: BEFORE INSERT срабатывает и для upsert существующей пары (user_id, endpoint), которая уйдёт
+  -- в ON CONFLICT DO UPDATE. Переподписка своего устройства новой строки не создаёт — лимит не считаем.
+  if exists (select 1 from public.push_subscriptions s where s.user_id = new.user_id and s.endpoint = new.endpoint) then
+    return new;
+  end if;
   if (select count(*) from public.push_subscriptions s where s.user_id = new.user_id) >= 5 then
     raise exception 'too_many_subscriptions' using errcode = 'P0001';
   end if;

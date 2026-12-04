@@ -646,6 +646,14 @@ await test('S-2: endpoint только у известных push-сервисо
     await ins(ok);
   }
   await rejects(ins('https://fcm.googleapis.com/fcm/send/sixth'), /too_many_subscriptions/);
+  // F-1: при 5 подписках переподписка своего устройства (тот же endpoint, новые ключи) проходит
+  const before = (await db.query(`select id from public.push_subscriptions where endpoint = 'https://web.push.apple.com/QGx'`)).rows[0].id;
+  const id = await rpc(db, 'authenticated', A, 'select public.push_subscribe($1, $2, $3, $4) id',
+    ['https://web.push.apple.com/QGx', 'C'.repeat(87), 'b'.repeat(22), 'iPad']).then(x => x.id);
+  assert.equal(id, before, 'та же строка');
+  const row = (await db.query('select p256dh, auth from public.push_subscriptions where id = $1', [id])).rows[0];
+  assert.deepEqual(row, { p256dh: 'C'.repeat(87), auth: 'b'.repeat(22) }, 'ключи обновлены');
+  assert.equal(Number((await db.query('select count(*) c from public.push_subscriptions where user_id = $1', [A])).rows[0].c), 5);
   await db.close();
 });
 

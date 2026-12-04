@@ -74,6 +74,9 @@ begin
   if uid is null then
     raise exception 'not_authenticated' using errcode = '42501';
   end if;
+  -- F-2: is_anonymous не проверяется, потому что анонимный вход в Supabase Auth выключен (решение CEO D-3,
+  -- tech spec §7.1). Если его когда-нибудь включат, здесь нужен отказ для auth.jwt()->>'is_anonymous' = true
+  -- (иначе анонимные аккаунты без email обходят R-3 дешевле), как в claim_legacy_partition.
   select * into lim from app_private.rate_limits l where l.bucket = rate_limit_hit.bucket;
   if not found then
     raise exception 'bad_request' using errcode = '22023';
