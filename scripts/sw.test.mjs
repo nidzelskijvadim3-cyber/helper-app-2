@@ -2,7 +2,7 @@
 // Запуск: node scripts/sw.test.mjs
 // sw.js — класичний скрипт воркера; виконуємо його у vm із заглушками self, caches, fetch і таймерів (без браузера й мережі).
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import vm from 'node:vm';
 import { netFetch, isNetErr, syncStateOf } from '../app/neterr.js';
 
@@ -141,6 +141,9 @@ function intercepts(handlers, { url, method = 'GET', mode = 'cors', headers = {}
   test('RSC-запити роутера не кешуються', () => {
     assert.equal(intercepts(handlers, { url: '/?_rsc=1x2y' }), false);
     assert.equal(intercepts(handlers, { url: '/', headers: { RSC: '1' } }), false);
+    // Next 15 шле заголовки роутера в нижньому регістрі; Headers.has() від регістру не залежить — фіксуємо тестом.
+    assert.equal(intercepts(handlers, { url: '/', headers: { rsc: '1', 'next-router-state-tree': '%5B%22%22%5D' } }), false);
+    assert.equal(intercepts(handlers, { url: '/_next/static/chunks/app/page-x.js?_rsc=abc' }), false);
   });
 
   test('sw.js сам себе не кешує', () => {
@@ -317,6 +320,33 @@ test('syncStateOf: TypeError із власного коду (не мережа) 
   assert.equal(syncStateOf(new TypeError('Failed to fetch')), 'error'); // без позначки в джерелі — теж помилка
   assert.equal(syncStateOf(Object.assign(new Error('HTTP 500'), { code: 500 })), 'error');
 });
+
+/* ─────────── Реальна збірка (.next) ─────────── */
+// assetsFromHtml перевіряється на HTML справжньої збірки Next (формат розмітки й RSC-даних змінюється між мажорними версіями).
+// Без .next (не було `next build`) тест пропускається з позначкою — у CI запускайте після збірки.
+{
+  const root = new URL('../.next/', import.meta.url);
+  const htmlUrl = new URL('server/app/index.html', root);
+  test('assetsFromHtml: у HTML реальної збірки знаходить усі скрипти, CSS і шрифти, і всі вони є на диску', () => {
+    if (!existsSync(htmlUrl)) { console.log('# skip: немає .next/server/app/index.html — спершу npm run build'); return; }
+    const { ctx } = loadSw();
+    const html = readFileSync(htmlUrl, 'utf8');
+    const found = new Set(ctx.assetsFromHtml(html));
+    // Еталон — атрибути src/href, що вказують на /_next/static/* (те, що браузер завантажить для оболонки).
+    const attrs = [...html.matchAll(/(?:src|href)="(\/_next\/static\/[^"]+)"/g)].map(m => m[1]);
+    assert.ok(attrs.length >= 5, 'у HTML мало посилань на статику: ' + attrs.length);
+    for (const a of attrs) assert.ok(found.has(a), 'assetsFromHtml пропустив ' + a);
+    for (const name of ['/_next/static/chunks/webpack-', '/_next/static/chunks/main-app-', '/_next/static/chunks/app/page-']) {
+      assert.ok([...found].some(u => u.startsWith(name)), 'немає чанка ' + name);
+    }
+    const css = [...found].filter(u => u.endsWith('.css'));
+    assert.ok(css.length >= 1, 'немає CSS');
+    const fonts = new Set();
+    for (const c of css) ctx.assetsFromHtml(readFileSync(new URL(c.replace('/_next/', ''), root), 'utf8')).forEach(u => fonts.add(u));
+    assert.ok([...fonts].some(u => /\/media\/.+\.woff2$/.test(u)), 'у CSS немає шрифтів next/font');
+    for (const u of [...found, ...fonts]) assert.ok(existsSync(new URL(u.replace('/_next/', ''), root)), 'знайдений шлях не існує у збірці: ' + u);
+  });
+}
 
 for (const [name, fn] of tests) {
   await fn();
