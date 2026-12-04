@@ -22,6 +22,13 @@ begin;
 create extension if not exists pg_cron with schema pg_catalog;
 create extension if not exists pg_net  with schema extensions;
 
+-- S-9: очередь pg_net (net.http_request_queue) хранит заголовок Authorization с секретом до отправки,
+-- net._http_response — ответы. Клиентским ролям схема net не нужна. Схема net не должна входить в
+-- Exposed schemas API (Dashboard → Settings → API), проверка — apply-migrations.md §6.
+revoke all on schema net from public, anon, authenticated;
+revoke all on all tables in schema net from public, anon, authenticated;
+revoke all on all functions in schema net from public, anon, authenticated;
+
 -- Раз в минуту: вызвать диспетчер, только если есть что отправлять (пустые минуты не тратят Vercel).
 create or replace function app_private.push_dispatch_if_due()
 returns void
@@ -48,6 +55,12 @@ begin
   select decrypted_secret into secret from vault.decrypted_secrets where name = 'push_dispatch_secret';
   if url is null or secret is null then
     raise warning 'push_dispatch_if_due: vault secrets push_dispatch_url / push_dispatch_secret are missing';
+    return;
+  end if;
+  -- S-9: секрет уходит только на ожидаемый адрес. Опечатка или подмена значения в Vault не отправит
+  -- его на чужой хост. При смене домена приложения — новая миграция с новым адресом.
+  if url <> 'https://helper-app-2.vercel.app/api/push/dispatch' then
+    raise warning 'push_dispatch_if_due: push_dispatch_url is not the expected dispatch URL, call skipped';
     return;
   end if;
 
