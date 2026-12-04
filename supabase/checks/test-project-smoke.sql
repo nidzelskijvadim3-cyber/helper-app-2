@@ -64,7 +64,29 @@ begin
     raise exception 'CHECK FAILED 3: anon can call sync_pull';
   exception when insufficient_privilege then null;
   end;
-  if exists (select 1 from public.sync_records) then raise exception 'CHECK FAILED 3: anon sees sync_records'; end if;
+  begin
+    perform 1 from public.sync_records;
+    raise exception 'CHECK FAILED 3: anon can select sync_records';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+
+-- 3b. authenticated не вызывает claim (S-1) и не регистрирует произвольный endpoint (S-2)
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+set local role authenticated;
+do $$
+begin
+  begin
+    perform public.claim_legacy_partition('00000000-0000-0000-0000-00000000000a', repeat('a', 64));
+    raise exception 'CHECK FAILED 3b: authenticated can call claim_legacy_partition';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.push_subscriptions (endpoint, p256dh, auth) values ('https://attacker.example/x', repeat('B', 87), repeat('a', 22));
+    raise exception 'CHECK FAILED 3b: arbitrary push endpoint accepted';
+  exception when check_violation then null;
+  end;
 end $$;
 reset role;
 
