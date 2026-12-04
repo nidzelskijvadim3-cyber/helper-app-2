@@ -13,6 +13,10 @@ if (!process.env.NEXT_PUBLIC_SW_VERSION) {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   env: { NEXT_PUBLIC_SW_VERSION: process.env.NEXT_PUBLIC_SW_VERSION },
+  // next/image не використовується: вимикаємо оптимізатор зображень (/_next/image), щоб прибрати
+  // поверхню атак Image Optimization API (GHSA-2464-fhr4-w9xw, GHSA-2xp9-vwfh-vxw4, GHSA-h64f-5h5j-jqjh тощо),
+  // які в гілці 14.2.x не виправлені.
+  images: { unoptimized: true },
   // sw.js завжди перевіряється на сервері: інакше HTTP-кеш може затримати оновлення.
   async headers() {
     return [{ source: '/sw.js', headers: [{ key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' }] }];
