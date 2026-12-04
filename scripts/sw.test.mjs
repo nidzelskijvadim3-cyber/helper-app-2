@@ -328,7 +328,11 @@ test('syncStateOf: TypeError із власного коду (не мережа) 
   const root = new URL('../.next/', import.meta.url);
   const htmlUrl = new URL('server/app/index.html', root);
   test('assetsFromHtml: у HTML реальної збірки знаходить усі скрипти, CSS і шрифти, і всі вони є на диску', () => {
-    if (!existsSync(htmlUrl)) { console.log('# skip: немає .next/server/app/index.html — спершу npm run build'); return; }
+    if (!existsSync(htmlUrl)) {
+      // REQUIRE_BUILD=1 (npm run test:build, CI після збірки): відсутність збірки — помилка, а не тихий пропуск.
+      if (process.env.REQUIRE_BUILD === '1' || process.argv.includes('--require-build')) throw new Error('немає .next/server/app/index.html: REQUIRE_BUILD=1, спершу npm run build');
+      console.log('# skip: немає .next/server/app/index.html — спершу npm run build'); return 'skip';
+    }
     const { ctx } = loadSw();
     const html = readFileSync(htmlUrl, 'utf8');
     const found = new Set(ctx.assetsFromHtml(html));
@@ -348,8 +352,10 @@ test('syncStateOf: TypeError із власного коду (не мережа) 
   });
 }
 
+let skipped = 0;
 for (const [name, fn] of tests) {
-  await fn();
-  n++; console.log('ok', n, '-', name);
+  const r = await fn();
+  if (r === 'skip') { skipped++; console.log('ok', n + skipped, '-', name, '# SKIP'); continue; }
+  n++; console.log('ok', n + skipped, '-', name);
 }
-console.log(`\n${n} tests passed`);
+console.log(`\n${n} tests passed${skipped ? `, ${skipped} skipped (немає збірки .next)` : ''}`);
