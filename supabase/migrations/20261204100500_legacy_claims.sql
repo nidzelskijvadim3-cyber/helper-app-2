@@ -21,7 +21,7 @@
 --     Лимиты по журналу: 10 попыток в час на пользователя, 50 неудачных в сутки на весь проект.
 --   Ответ: {"claimed": n, "skipped_oversize": n, "skipped_oversize_keys": [...], "skipped_invalid": n}
 --   или {"claimed": 0, "error": code}. Отказ — не исключение, чтобы попытка попала в журнал и лимит.
---   Коды: not_authenticated, forbidden, rate_limited, bad_format, not_configured, already_claimed,
+--   Коды: not_authenticated, forbidden, rate_limited, bad_format, not_configured, key_mismatch, already_claimed,
 --   not_found, quota_exceeded, quota_global, move_failed.
 --
 -- SECURITY DEFINER, search_path = ''. statement_timeout 10 с, lock_timeout 5 с (ADR-0010 D2).
@@ -50,7 +50,7 @@ create table if not exists public.legacy_claim_log (
   user_id          uuid        references auth.users (id) on delete set null,
   acc_hmac         text        check (acc_hmac ~ '^[0-9a-f]{64}$'),
   result           text        not null check (result in ('claimed', 'not_authenticated', 'forbidden', 'rate_limited',
-                                 'bad_format', 'not_configured', 'already_claimed', 'not_found', 'quota_exceeded', 'quota_global', 'move_failed')),
+                                 'bad_format', 'not_configured', 'key_mismatch', 'already_claimed', 'not_found', 'quota_exceeded', 'quota_global', 'move_failed')),
   copied           int         not null default 0,
   skipped_oversize int         not null default 0,
   skipped_invalid  int         not null default 0
@@ -94,8 +94,20 @@ end;
 $$;
 revoke all on function app_private.hmac_sha256(bytea, bytea) from public;
 
--- отпечаток раздела; NULL, если секрета в Vault нет
-create or replace function app_private.legacy_acc_hmac(acc text)
+-- R-7 (повторный аудит): контрольный отпечаток ключа HMAC. Записывается при первом успешном claim.
+-- Если значение секрета в Vault потом заменят, отпечаток не совпадёт: отпечатки разделов не считаются
+-- (claim -> key_mismatch, триггер -> legacy_guard_misconfigured, статус -> unavailable), вместо того
+-- чтобы молча «разморозить» заявленные разделы.
+create table if not exists app_private.legacy_key_check (
+  id     boolean     primary key default true check (id),
+  fp     text        not null check (fp ~ '^[0-9a-f]{64}$'),
+  set_at timestamptz not null default now()
+);
+comment on table app_private.legacy_key_check is
+  'HMAC(ключ, ''legacy-key-check'') ключа legacy_claim_hmac_key на момент первого claim (R-7). Удалить на этапе 8.';
+
+-- отпечаток текущего ключа из Vault; NULL, если секрета нет или он короче 32 символов
+create or replace function app_private.legacy_key_fp()
 returns text
 language plpgsql
 stable
@@ -109,6 +121,46 @@ begin
   if key is null or char_length(key) < 32 then
     return null;
   end if;
+  return encode(app_private.hmac_sha256(convert_to(key, 'UTF8'), convert_to('legacy-key-check', 'UTF8')), 'hex');
+end;
+$$;
+revoke all on function app_private.legacy_key_fp() from public;
+
+-- missing — секрета нет; unset — отпечаток ещё не записан (заявок не было); mismatch — ключ заменён; ok
+create or replace function app_private.legacy_key_state()
+returns text
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  cur    text := app_private.legacy_key_fp();
+  stored text;
+begin
+  if cur is null then return 'missing'; end if;
+  select k.fp into stored from app_private.legacy_key_check k;
+  if stored is null then return 'unset'; end if;
+  return case when stored = cur then 'ok' else 'mismatch' end;
+end;
+$$;
+revoke all on function app_private.legacy_key_state() from public;
+
+-- отпечаток раздела; NULL, если секрета нет или ключ заменён (R-7)
+create or replace function app_private.legacy_acc_hmac(acc text)
+returns text
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  key text;
+begin
+  if app_private.legacy_key_state() not in ('ok', 'unset') then
+    return null;
+  end if;
+  select s.decrypted_secret into key from vault.decrypted_secrets s where s.name = 'legacy_claim_hmac_key';
   return encode(app_private.hmac_sha256(convert_to(key, 'UTF8'), convert_to('legacy-acc:' || acc, 'UTF8')), 'hex');
 end;
 $$;
@@ -232,21 +284,36 @@ begin
     perform app_private.legacy_log(case when is_anon then p_user end, null, 'forbidden', 0, 0, 0);
     return jsonb_build_object('claimed', 0, 'error', 'forbidden');
   end if;
-  -- лимиты по журналу: 10 попыток в час на пользователя, 50 неудачных в сутки на проект
+  -- лимиты по журналу:
+  --   * 10 попыток в час на пользователя;
+  --   * 50 содержательных отказов (not_found, bad_format, already_claimed) в сутки на проект, причём
+  --     один пользователь даёт в этот счёт не больше 5 (R-5: доля на пользователя). Ответы
+  --     rate_limited в глобальный счёт не входят и пишутся в журнал не чаще раза в минуту.
   if (select count(*) from public.legacy_claim_log l where l.user_id = p_user and l.at > now() - interval '1 hour') >= 10
-     or (select count(*) from public.legacy_claim_log l where l.result <> 'claimed' and l.at > now() - interval '24 hours') >= 50 then
-    perform app_private.legacy_log(p_user, null, 'rate_limited', 0, 0, 0);
+     or (select coalesce(sum(least(c.n, 5)), 0) from (
+           select count(*) as n from public.legacy_claim_log l
+            where l.result in ('not_found', 'bad_format', 'already_claimed') and l.at > now() - interval '24 hours'
+            group by l.user_id) c) >= 50 then
+    if not exists (select 1 from public.legacy_claim_log l
+                    where l.user_id = p_user and l.result = 'rate_limited' and l.at > now() - interval '1 minute') then
+      perform app_private.legacy_log(p_user, null, 'rate_limited', 0, 0, 0);
+    end if;
     return jsonb_build_object('claimed', 0, 'error', 'rate_limited');
   end if;
   if claim_legacy_partition.acc is null or claim_legacy_partition.acc !~ '^[0-9a-f]{64}$' then
     perform app_private.legacy_log(p_user, null, 'bad_format', 0, 0, 0);
     return jsonb_build_object('claimed', 0, 'error', 'bad_format');
   end if;
+  case app_private.legacy_key_state()
+    when 'missing' then
+      perform app_private.legacy_log(p_user, null, 'not_configured', 0, 0, 0);
+      return jsonb_build_object('claimed', 0, 'error', 'not_configured');
+    when 'mismatch' then
+      perform app_private.legacy_log(p_user, null, 'key_mismatch', 0, 0, 0);
+      return jsonb_build_object('claimed', 0, 'error', 'key_mismatch');
+    else null;
+  end case;
   h := app_private.legacy_acc_hmac(claim_legacy_partition.acc);
-  if h is null then
-    perform app_private.legacy_log(p_user, null, 'not_configured', 0, 0, 0);
-    return jsonb_build_object('claimed', 0, 'error', 'not_configured');
-  end if;
 
   -- эксклюзивная блокировка раздела: ждём незакоммиченные записи /api/sync, новые ждут нас
   perform pg_advisory_xact_lock(app_private.legacy_lock_key(claim_legacy_partition.acc));
@@ -263,6 +330,9 @@ begin
 
   begin
     if owner_set is null then
+      -- R-7: первая заявка закрепляет отпечаток ключа
+      insert into app_private.legacy_key_check (id, fp) values (true, app_private.legacy_key_fp())
+      on conflict (id) do nothing;
       -- одновременная заявка того же acc другим пользователем упрётся в PK
       insert into public.legacy_claims (acc_hmac, user_id) values (h, p_user);
     end if;
