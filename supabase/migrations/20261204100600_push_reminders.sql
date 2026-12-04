@@ -11,30 +11,64 @@
 --     status, attempts, sent_at — серверные поля, их меняет только диспетчер (service_role).
 --   reminders_replace — SECURITY DEFINER (отличие от общего правила «invoker» в tech spec §7.2):
 --     функция пишет строки, на которые у authenticated нет INSERT/UPDATE, чтобы клиент не мог
---     прямым REST-запросом выставить status = 'sent', обойти лимит 500 или проверку url.
+--     прямым REST-запросом выставить status = 'sent', обойти лимит 300 или проверку url.
 --     user_id берётся только из auth.uid(), search_path = ''.
 --   claim_due_reminders — SECURITY INVOKER, EXECUTE только у service_role (у роли есть BYPASSRLS;
 --     definer не нужен, лишние права не выдаём).
+--
+-- Исправления по аудиту security-2026-12-04 и решению CEO D-7 (открытая регистрация):
+--   S-2: endpoint — только https-адреса известных push-сервисов (хосты и источники — database/schema.md §3);
+--        не больше 5 подписок на пользователя.
+--   S-6: уникальность (user_id, endpoint) вместо глобальной: чужой endpoint нельзя «занять», и ошибка
+--        23505 больше не подтверждает, что endpoint зарегистрирован у кого-то ещё.
+--   S-7: окно reminders_replace привязано к now() (from >= now − 5 мин, to <= now + 15 дней);
+--        клиент удаляет только pending — отправленную строку не пересоздать до очистки (24 ч).
+--   S-10: в url запрещены сегменты . и ..
+--   D-7: не больше 300 активных напоминаний на пользователя (14 дней × ~6 пар × 2 смещения ≈ 170 + задачи).
 
 begin;
 
 create table if not exists public.push_subscriptions (
   id              uuid        primary key default gen_random_uuid(),
   user_id         uuid        not null default auth.uid() references auth.users (id) on delete cascade,
-  endpoint        text        not null check (endpoint ~ '^https://[^\s]+$' and char_length(endpoint) <= 1024),
+  endpoint        text        not null check (
+                    char_length(endpoint) <= 1024
+                    and endpoint ~ '^https://(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|([a-z0-9-]+\.)+push\.apple\.com|([a-z0-9-]+\.)+notify\.windows\.com)/[^\s]+$'
+                  ),
   p256dh          text        not null check (p256dh ~ '^[A-Za-z0-9_-]{80,96}=*$'),
   auth            text        not null check (auth ~ '^[A-Za-z0-9_-]{16,32}=*$'),
   device_label    text        not null default '' check (char_length(device_label) <= 40),
   created_at      timestamptz not null default now(),
   last_success_at timestamptz,
   fail_count      int         not null default 0 check (fail_count >= 0),
-  constraint push_subscriptions_endpoint_key unique (endpoint)
+  constraint push_subscriptions_user_endpoint_key unique (user_id, endpoint)
 );
 comment on table public.push_subscriptions is
   'Web Push подписки (ADR-0005). Одна строка на устройство. Удаляется при выходе, отписке и ответе 404/410 push-сервиса.';
 
--- диспетчер берёт подписки по user_id; FK-каскад при удалении пользователя
-create index if not exists push_subscriptions_user_idx on public.push_subscriptions (user_id);
+-- выборку подписок по user_id (диспетчер, FK-каскад) обслуживает префикс unique (user_id, endpoint)
+
+-- не больше 5 подписок на пользователя (2–3 устройства по tech spec + запас)
+create or replace function app_private.push_subscriptions_cap()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform pg_advisory_xact_lock(hashtextextended('push_subs:' || new.user_id::text, 0));
+  if (select count(*) from public.push_subscriptions s where s.user_id = new.user_id) >= 5 then
+    raise exception 'too_many_subscriptions' using errcode = 'P0001';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function app_private.push_subscriptions_cap() from public;
+
+drop trigger if exists push_subscriptions_cap on public.push_subscriptions;
+create trigger push_subscriptions_cap
+  before insert on public.push_subscriptions
+  for each row execute function app_private.push_subscriptions_cap();
 
 alter table public.push_subscriptions enable row level security;
 
@@ -67,7 +101,12 @@ create table if not exists public.reminders (
   event_at   timestamptz not null,
   title      text        not null default '' check (char_length(title) <= 80),
   body       text        not null default '' check (char_length(body) <= 120),
-  url        text        not null check (url ~ '^/[^/\\\s][^\s]*$|^/$' and char_length(url) <= 200),
+  url        text        not null check (
+               (url ~ '^/[^/\\\s][^\s]*$' or url = '/')
+               and url !~ '(^|/)\.\.?(/|\?|#|$)'
+               and url !~ '[[:cntrl:]\\]'
+               and char_length(url) <= 200
+             ),
   status     text        not null default 'pending'
                          check (status in ('pending', 'sending', 'sent', 'expired', 'failed')),
   attempts   smallint    not null default 0 check (attempts between 0 and 10),
@@ -91,7 +130,7 @@ create policy reminders_select_own on public.reminders
   for select to authenticated using (user_id = (select auth.uid()));
 drop policy if exists reminders_delete_own on public.reminders;
 create policy reminders_delete_own on public.reminders
-  for delete to authenticated using (user_id = (select auth.uid()));
+  for delete to authenticated using (user_id = (select auth.uid()) and status = 'pending');
 
 revoke all on table public.reminders from public, anon, authenticated;
 grant select, delete on table public.reminders to authenticated;
@@ -107,6 +146,7 @@ language plpgsql
 volatile
 security definer
 set search_path = ''
+set statement_timeout = '10s'
 as $$
 declare
   uid       uuid := auth.uid();
@@ -127,14 +167,15 @@ begin
     raise exception 'not_authenticated' using errcode = '42501';
   end if;
   if window_from is null or window_to is null or window_to <= window_from
-     or window_to - window_from > interval '15 days' then
-    raise exception 'bad_request' using errcode = '22023', detail = 'window must be non-empty and <= 15 days';
+     or window_from < now() - interval '5 minutes'
+     or window_to > now() + interval '15 days' then
+    raise exception 'bad_request' using errcode = '22023', detail = 'window must be within [now - 5 min, now + 15 days]';
   end if;
   if jobs is null or jsonb_typeof(jobs) <> 'array' then
     raise exception 'bad_request' using errcode = '22023', detail = 'jobs must be a JSON array';
   end if;
-  if jsonb_array_length(jobs) > 500 then
-    raise exception 'too_many' using errcode = '22023', detail = 'max 500 jobs';
+  if jsonb_array_length(jobs) > 300 then
+    raise exception 'too_many' using errcode = '22023', detail = 'max 300 jobs';
   end if;
 
   for job in select value from jsonb_array_elements(jobs)
@@ -156,7 +197,10 @@ begin
        or char_length(j_title) > 80 or char_length(j_body) > 120 then
       raise exception 'bad_request' using errcode = '22023', detail = 'bad job ' || coalesce(j_key, '');
     end if;
-    if j_url is null or char_length(j_url) > 200 or j_url !~ '^/[^/\\\s][^\s]*$|^/$' then
+    if j_url is null or char_length(j_url) > 200
+       or not (j_url ~ '^/[^/\\\s][^\s]*$' or j_url = '/')
+       or j_url ~ '(^|/)\.\.?(/|\?|#|$)'
+       or j_url ~ '[[:cntrl:]\\]' then
       raise exception 'bad_url' using errcode = '22023', detail = 'url must be a same-origin path';
     end if;
 
@@ -182,8 +226,8 @@ begin
 
   select count(*) into active from public.reminders r
    where r.user_id = uid and r.status in ('pending', 'sending');
-  if active > 500 then
-    raise exception 'too_many' using errcode = '22023', detail = 'max 500 active reminders per user';
+  if active > 300 then
+    raise exception 'too_many' using errcode = '22023', detail = 'max 300 active reminders per user';
   end if;
 
   return jsonb_build_object('upserted', upserted, 'deleted', deleted);

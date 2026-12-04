@@ -18,5 +18,6 @@ drop function if exists public.claim_due_reminders(int);
 drop function if exists public.reminders_replace(timestamptz, timestamptz, jsonb);
 drop table if exists public.reminders;
 drop table if exists public.push_subscriptions;
+drop function if exists app_private.push_subscriptions_cap();
 
 commit;
