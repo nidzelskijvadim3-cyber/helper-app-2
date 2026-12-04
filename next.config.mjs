@@ -1,3 +1,6 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 // Версія збірки для service worker (app/pwa.js реєструє /sw.js?v=<версія>).
 // Нова версія = новий SW, скидання кешів і плашка «Доступна нова версія».
 // На Vercel — лише SHA коміту: повторний деплой того самого коміту (redeploy, зміна env) не змушує
@@ -13,9 +16,12 @@ if (!process.env.NEXT_PUBLIC_SW_VERSION) {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   env: { NEXT_PUBLIC_SW_VERSION: process.env.NEXT_PUBLIC_SW_VERSION },
+  // Корінь трасування — тека проєкту. Інакше Next 15 бере найвищий package-lock.json вище по дереву
+  // (напр. у домашній теці), попереджає про workspace root і трасує файли серверних функцій від нього.
+  outputFileTracingRoot: path.dirname(fileURLToPath(import.meta.url)),
   // next/image не використовується: вимикаємо оптимізатор зображень (/_next/image), щоб прибрати
   // поверхню атак Image Optimization API (GHSA-2464-fhr4-w9xw, GHSA-2xp9-vwfh-vxw4, GHSA-h64f-5h5j-jqjh тощо),
-  // які в гілці 14.2.x не виправлені.
+  // у 14.2.x не були виправлені; у 15.5 лишаємо вимкненим — next/image досі не потрібен.
   images: { unoptimized: true },
   // sw.js завжди перевіряється на сервері: інакше HTTP-кеш може затримати оновлення.
   async headers() {
