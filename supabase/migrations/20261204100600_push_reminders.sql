@@ -23,7 +23,7 @@
 --        23505 больше не подтверждает, что endpoint зарегистрирован у кого-то ещё.
 --   S-7: окно reminders_replace привязано к now() (from >= now − 5 мин, to <= now + 15 дней);
 --        клиент удаляет только pending — отправленную строку не пересоздать до очистки (24 ч).
---   S-10: в url запрещены сегменты . и ..
+--   S-10, R-6: в url запрещены сегменты . и .., обратный слэш, управляющие символы и %2e, %2f, %5c.
 --   D-7: не больше 300 активных напоминаний на пользователя (14 дней × ~6 пар × 2 смещения ≈ 170 + задачи).
 
 begin;
@@ -89,9 +89,48 @@ create policy push_subscriptions_delete_own on public.push_subscriptions
 
 revoke all on table public.push_subscriptions from public, anon, authenticated;
 grant select, delete on table public.push_subscriptions to authenticated;
-grant insert (user_id, endpoint, p256dh, auth, device_label) on table public.push_subscriptions to authenticated;
+-- INSERT только через push_subscribe (R-4); UPDATE — подпись устройства и ключи своей подписки
 grant update (p256dh, auth, device_label) on table public.push_subscriptions to authenticated;
 grant all on table public.push_subscriptions to service_role;
+
+-- R-4 (повторный аудит): одно устройство — один владелец подписки. Endpoint выдаёт push-сервис
+-- конкретной регистрации service worker; кто сейчас подписывается с этого устройства, тот и владелец.
+-- Функция удаляет строки с тем же endpoint у других пользователей и upsert'ит свою. Ответ одинаковый
+-- (id своей строки), был ли endpoint у кого-то ещё, — существование чужой подписки не раскрывается.
+-- Остаточный риск: зная чужой endpoint, можно вытеснить чужую подписку (DoS напоминаний одного
+-- устройства до следующего запуска приложения, которое переподпишется) — принят как low в аудите.
+-- SECURITY DEFINER: удалять чужие строки клиент не может; user_id — только auth.uid().
+create or replace function public.push_subscribe(p_endpoint text, p_p256dh text, p_auth text, p_device_label text default '')
+returns uuid
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  uid uuid := auth.uid();
+  sid uuid;
+begin
+  if uid is null then
+    raise exception 'not_authenticated' using errcode = '42501';
+  end if;
+
+  delete from public.push_subscriptions s where s.endpoint = p_endpoint and s.user_id <> uid;
+
+  insert into public.push_subscriptions as s (user_id, endpoint, p256dh, auth, device_label)
+  values (uid, p_endpoint, p_p256dh, p_auth, coalesce(p_device_label, ''))
+  on conflict (user_id, endpoint) do update
+    set p256dh = excluded.p256dh, auth = excluded.auth, device_label = excluded.device_label,
+        fail_count = 0
+  returning s.id into sid;
+
+  return sid;
+end;
+$$;
+comment on function public.push_subscribe(text, text, text, text) is
+  'Подписка текущего устройства (R-4): тот же endpoint у других пользователей удаляется, своя строка upsert. Ответ — id своей строки.';
+revoke all on function public.push_subscribe(text, text, text, text) from public, anon;
+grant execute on function public.push_subscribe(text, text, text, text) to authenticated;
 
 create table if not exists public.reminders (
   id         uuid        primary key default gen_random_uuid(),
@@ -105,6 +144,7 @@ create table if not exists public.reminders (
                (url ~ '^/[^/\\\s][^\s]*$' or url = '/')
                and url !~ '(^|/)\.\.?(/|\?|#|$)'
                and url !~ '[[:cntrl:]\\]'
+               and url !~* '%(2e|2f|5c)'
                and char_length(url) <= 200
              ),
   status     text        not null default 'pending'
@@ -200,7 +240,8 @@ begin
     if j_url is null or char_length(j_url) > 200
        or not (j_url ~ '^/[^/\\\s][^\s]*$' or j_url = '/')
        or j_url ~ '(^|/)\.\.?(/|\?|#|$)'
-       or j_url ~ '[[:cntrl:]\\]' then
+       or j_url ~ '[[:cntrl:]\\]'
+       or j_url ~* '%(2e|2f|5c)' then
       raise exception 'bad_url' using errcode = '22023', detail = 'url must be a same-origin path';
     end if;
 

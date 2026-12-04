@@ -15,6 +15,7 @@ begin
 end $$;
 
 drop function if exists public.claim_due_reminders(int);
+drop function if exists public.push_subscribe(text, text, text, text);
 drop function if exists public.reminders_replace(timestamptz, timestamptz, jsonb);
 drop table if exists public.reminders;
 drop table if exists public.push_subscriptions;
