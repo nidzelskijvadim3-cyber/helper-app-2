@@ -79,6 +79,8 @@ async function as(db, role, uid, fn) {
   });
 }
 const rpc = (db, role, uid, sql, params) => as(db, role, uid, t => t.q(sql, params)).then(r => r[0]);
+const KEY87 = 'B'.repeat(87), AUTH22 = 'a'.repeat(22);
+const subscribe = (db, uid, ep, label = '') => rpc(db, 'authenticated', uid, 'select public.push_subscribe($1, $2, $3, $4) id', [ep, KEY87, AUTH22, label]).then(x => x.id);
 async function rejects(promise, re, msg) {
   try { await promise; } catch (e) { if (re) assert.match(e.message, re, msg); return e; }
   assert.fail('ожидалась ошибка: ' + (msg || re));
@@ -265,28 +267,26 @@ await test('Storage pages: свой префикс — да, чужой — не
   assert.equal((await as(db, 'authenticated', B, t => t.q(`update storage.objects set metadata = '{}' where name like $1 returning id`, [A + '%']))).length, 0);
   assert.equal((await as(db, 'authenticated', B, t => t.q(`delete from storage.objects where name like $1 returning id`, [A + '%']))).length, 0);
   await rejects(as(db, 'authenticated', A, t => t.q(`update storage.objects set name = $1 where name like $2`, [`${B}/${HASH}.jpg`, A + '%'])), /row-level security/, 'перенос файла в папку B');
-  assert.deepEqual((await rpc(db, 'authenticated', A, 'select public.storage_usage() r')).r, { bytes: 1000, quota: 104857600 });
-  assert.deepEqual((await rpc(db, 'authenticated', B, 'select public.storage_usage() r')).r, { bytes: 50, quota: 104857600 });
+  assert.deepEqual((await rpc(db, 'authenticated', A, 'select public.storage_usage() r')).r, { bytes: 1000, quota: 104857600, files: 1, max_files: 2000 });
+  assert.deepEqual((await rpc(db, 'authenticated', B, 'select public.storage_usage() r')).r, { bytes: 50, quota: 104857600, files: 1, max_files: 2000 });
   assert.equal((await as(db, 'authenticated', A, t => t.q(`delete from storage.objects where name like $1 returning id`, [A + '%']))).length, 1);
   await db.close();
 });
 
-await test('push_subscriptions: только свои строки; служебные поля клиенту недоступны', async () => {
+await test('push_subscriptions: только свои строки; запись только через push_subscribe; служебные поля недоступны', async () => {
   const db = await migratedDb(); const A = await newUser(db), B = await newUser(db);
-  const sub = (ep) => ({ endpoint: 'https://web.push.apple.com/' + ep, p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) });
-  const ins = (uid, s, owner) => as(db, 'authenticated', uid, t => t.q(
-    `insert into public.push_subscriptions (${owner ? 'user_id, ' : ''}endpoint, p256dh, auth, device_label) values (${owner ? '$5, ' : ''}$1,$2,$3,$4) returning user_id`,
-    [s.endpoint, s.p256dh, s.auth, 'iPad', ...(owner ? [owner] : [])]));
-  const [row] = await ins(A, sub('a'));
-  assert.equal(row.user_id, A, 'user_id по умолчанию = auth.uid()');
-  await rejects(ins(B, sub('b'), A), /row-level security/);
-  await rejects(ins(A, { ...sub('c'), endpoint: 'http://evil.example/x' }), /check constraint/);
+  const id = await subscribe(db, A, 'https://web.push.apple.com/a', 'iPad');
+  const [row] = await as(db, 'service_role', '', t => t.q('select user_id, device_label from public.push_subscriptions where id = $1', [id]));
+  assert.deepEqual(row, { user_id: A, device_label: 'iPad' }, 'user_id = auth.uid()');
+  await rejects(subscribe(db, A, 'http://evil.example/x'), /check constraint/);
+  await rejects(as(db, 'authenticated', B, t => t.q(`insert into public.push_subscriptions (user_id,endpoint,p256dh,auth) values ($1,'https://web.push.apple.com/b',$2,$3)`, [A, KEY87, AUTH22])), /permission denied/);
+  await rejects(as(db, 'authenticated', A, t => t.q(`insert into public.push_subscriptions (endpoint,p256dh,auth) values ('https://web.push.apple.com/c',$1,$2)`, [KEY87, AUTH22])), /permission denied/, 'прямой INSERT закрыт (R-4)');
   assert.equal((await as(db, 'authenticated', B, t => t.q('select * from public.push_subscriptions'))).length, 0);
   assert.equal((await as(db, 'authenticated', B, t => t.q('delete from public.push_subscriptions returning id'))).length, 0);
   assert.equal((await as(db, 'authenticated', B, t => t.q(`update public.push_subscriptions set device_label = 'x' returning id`))).length, 0);
   await rejects(as(db, 'authenticated', A, t => t.q('update public.push_subscriptions set fail_count = 0')), /permission denied/);
-  await rejects(as(db, 'authenticated', A, t => t.q(`insert into public.push_subscriptions (endpoint,p256dh,auth,fail_count) values ('https://x.example/1',$1,$2,0)`, ['B'.repeat(87), 'a'.repeat(22)])), /permission denied/);
   assert.equal((await as(db, 'authenticated', A, t => t.q(`update public.push_subscriptions set device_label = 'Телефон' returning id`))).length, 1);
+  assert.equal(await subscribe(db, A, 'https://web.push.apple.com/a', 'iPad 2'), id, 'повторная подписка того же устройства — та же строка');
   assert.equal((await as(db, 'authenticated', A, t => t.q('delete from public.push_subscriptions returning id'))).length, 1);
   await db.close();
 });
@@ -326,7 +326,7 @@ await test('reminders: запись только через reminders_replace, �
 
 await test('claim_due_reminders: только service_role; due → sending, просроченные → expired, подписки в ответе', async () => {
   const db = await migratedDb(); const A = await newUser(db);
-  await as(db, 'authenticated', A, t => t.q(`insert into public.push_subscriptions (endpoint,p256dh,auth) values ('https://fcm.googleapis.com/x',$1,$2)`, ['B'.repeat(87), 'a'.repeat(22)]));
+  await subscribe(db, A, 'https://fcm.googleapis.com/x');
   await as(db, 'service_role', '', t => t.q(`insert into public.reminders (user_id,key,fire_at,event_at,url) values
      ($1,$2, now() - interval '1 min', now() + interval '9 min', '/?item=1'),
      ($1,$3, now() + interval '1 hour', now() + interval '2 hour', '/?item=2'),
@@ -352,7 +352,7 @@ await test('anon ничего не видит и не вызывает', async (
   assert.equal((await as(db, 'anon', '', t => t.q('select * from storage.objects'))).length, 0);
   for (const call of [`public.sync_push('[]'::jsonb)`, 'public.sync_pull(0, 10)', `public.claim_legacy_partition(gen_random_uuid(), '${ACC_A}')`, `public.legacy_partition_status('${ACC_A}')`,
     `public.reminders_replace(now(), now() + interval '1 day', '[]'::jsonb)`, 'public.storage_usage()',
-    `public.rate_limit_hit('ai', 1, 60)`, 'public.claim_due_reminders(1)']) {
+    `public.rate_limit_hit('ai')`, 'public.claim_due_reminders(1)', `public.push_subscribe('https://fcm.googleapis.com/x', 'a', 'b')`]) {
     await rejects(as(db, 'anon', '', t => t.q('select ' + call)), /permission denied/, call);
   }
   await rejects(as(db, 'anon', '', t => t.q('select app_private.next_srv()')), /permission denied/);
@@ -504,14 +504,21 @@ await test('S-8 + журнал: отпечаток — HMAC с ключом из
   await db.close(); await db2.close();
 });
 
-await test('claim: лимиты по журналу — 10 в час на пользователя и 50 неудачных в сутки на проект', async () => {
-  const db = await migratedDb(); const B = await newUser(db), C = await newUser(db);
-  for (let i = 0; i < 10; i++) assert.equal((await claim(db, B, sha('guess' + i))).error, 'not_found');
-  assert.deepEqual(await claim(db, B, ACC_A), { claimed: 0, error: 'rate_limited' });
-  // глобальный предохранитель: новые email не помогают
-  await db.query(`insert into public.legacy_claim_log (user_id, result) select null, 'not_found' from generate_series(1, 40)`);
-  assert.deepEqual(await claim(db, C, ACC_A), { claimed: 0, error: 'rate_limited' });
-  await db.close();
+await test('claim: лимиты по журналу — 10 в час на пользователя; глобальный счёт с долей 5 на пользователя (R-5)', async () => {
+  const db = await migratedDb(); const A = await newUser(db), B = await newUser(db);
+  // R-5: один пользователь (сценарий sec-checks-v2 R3) — 60 попыток подряд
+  const res = {};
+  for (let i = 0; i < 60; i++) { const e = (await claim(db, A, sha('g' + i))).error; res[e] = (res[e] || 0) + 1; }
+  assert.deepEqual(res, { not_found: 10, rate_limited: 50 });
+  const logged = Number((await db.query(`select count(*) c from public.legacy_claim_log where user_id = $1 and result = 'rate_limited'`, [A])).rows[0].c);
+  assert.equal(logged, 1, 'rate_limited пишется не чаще раза в минуту');
+  assert.deepEqual(await claim(db, B, ACC_A), { claimed: 6, skipped_oversize: 0, skipped_oversize_keys: [], skipped_invalid: 0 }, 'перенос у B не заблокирован');
+  // глобальный предохранитель срабатывает только от многих пользователей: 10 × 5 отказов
+  const db2 = await migratedDb(); const C = await newUser(db2);
+  const others = []; for (let i = 0; i < 10; i++) others.push(await newUser(db2));
+  await db2.query(`insert into public.legacy_claim_log (user_id, result) select u, 'not_found' from unnest($1::uuid[]) u, generate_series(1, 5)`, [others]);
+  assert.deepEqual(await claim(db2, C, ACC_A), { claimed: 0, error: 'rate_limited' });
+  await db.close(); await db2.close();
 });
 
 // ---------- квоты (S-3, CEO D-7) ----------
@@ -547,24 +554,28 @@ await test('S-3 / D-7: квота user_records на пользователя (10
   await db.close();
 });
 
-await test('S-3: rate_limit_hit — только фиксированные bucket/окна, уборка старых окон, глобальный лимит не обходится новыми email', async () => {
+await test('R-1 / S-3: rate_limit_hit — лимиты в БД, доля пользователя до глобального, уборка окон', async () => {
   const db = await migratedDb(); const A = await newUser(db), B = await newUser(db), C = await newUser(db);
-  const hit = (uid, w = 3600, b = 'ai', max = 3) => rpc(db, 'authenticated', uid, 'select public.rate_limit_hit($1, $2, $3) r', [b, max, w]).then(x => x.r);
-  assert.deepEqual([await hit(A), await hit(A), await hit(A), await hit(A)], [true, true, true, false]);
-  assert.equal(await hit(A, 60), true, 'другой window_s — другой счётчик');
-  assert.equal(await hit(A), false, 'основной счётчик не сброшен');
-  assert.equal(await hit(B), true, 'счётчики раздельные по пользователям');
-  await rejects(hit(A, 3600, 'junk_bucket'), /bad_request/);
-  await rejects(hit(A, 7), /bad_request/);
-  // уборка: истёкшие окна пользователя удаляются при следующем вызове
-  await db.query(`update public.rate_counters set window_start = now() - interval '2 days' where user_id = $1`, [A]);
+  const hit = (uid, b = 'ai') => rpc(db, 'authenticated', uid, 'select public.rate_limit_hit($1) r', [b]).then(x => x.r);
+  await rejects(rpc(db, 'authenticated', A, `select public.rate_limit_hit('ai', 100000, 60)`), /does not exist/, 'аргумента max больше нет');
+  // сценарий sec-checks-v2 R1: A делает 301 вызов — проходит только своя доля 60
+  let ok = 0; for (let i = 0; i < 301; i++) if (await hit(A)) ok++;
+  assert.equal(ok, 60, 'личный лимит ai — 60 в час');
+  assert.equal(await hit(B), true, 'B не заблокирован одним пользователем');
+  const g = (await db.query(`select hits from app_private.rate_global where bucket = 'ai'`)).rows[0].hits;
+  assert.equal(g, 61, 'глобальный счётчик растёт только в пределах долей');
+  for (let i = 0; i < 30; i++) await hit(C, 'ics');
+  assert.equal(await hit(C, 'ics'), false, 'личный лимит ics — 30 в час');
+  await rejects(rpc(db, 'authenticated', A, `select public.rate_limit_hit('junk_bucket')`), /bad_request/);
+  // уборка: окно прошлого часа удаляется при следующем вызове
+  await db.query(`update public.rate_counters set window_start = now() - interval '2 hours' where user_id = $1`, [A]);
   assert.equal(await hit(A), true, 'новое окно');
-  const rows = Number((await db.query('select count(*) c from public.rate_counters where user_id = $1', [A])).rows[0].c);
-  assert.equal(rows, 1, 'старые окна удалены');
-  // глобальный лимит 300 в час на bucket
-  await db.query(`update app_private.rate_global set hits = 300, window_start = date_trunc('hour', now()) where bucket = 'ai'`);
-  assert.equal(await hit(C, 3600, 'ai', 60), false, 'новый пользователь упирается в глобальный лимит');
-  assert.equal(await hit(C, 3600, 'ics', 60), true, 'другой bucket не затронут');
+  assert.equal(Number((await db.query('select count(*) c from public.rate_counters where user_id = $1', [A])).rows[0].c), 1);
+  // глобальный лимит: исчерпан многими пользователями — новый email не помогает
+  await db.query(`update app_private.rate_global set hits = 300 where bucket = 'ai'`);
+  const D = await newUser(db);
+  assert.equal(await hit(D), false, 'новый пользователь упирается в глобальный лимит');
+  assert.equal(await hit(D, 'ics'), true, 'другой bucket не затронут');
   await db.close();
 });
 
@@ -578,6 +589,29 @@ await test('S-3 / D-7: квота Storage в политике INSERT — на п
   await ins(B, 10);
   await db.query(`insert into storage.objects (bucket_id, name, metadata) values ('pages', $1, '{"size": 700000000}')`, [`${randomUUID()}/${HASH}.jpg`]);
   await rejects(ins(B, 10), /row-level security/, 'глобальный предохранитель');
+  await db.close();
+});
+
+await test('R-2: перезапись файла (UPDATE) подчиняется квоте; лимит 2000 файлов на пользователя', async () => {
+  const db = await migratedDb(); const A = await newUser(db), B = await newUser(db);
+  const nm = (uid, i) => `${uid}/${sha('img' + i)}.jpg`;
+  const ins = (uid, i, size) => as(db, 'authenticated', uid, t => t.q(`insert into storage.objects (bucket_id, name, metadata) values ('pages', $1, $2) returning id`, [nm(uid, i), JSON.stringify({ size })]));
+  const upd = (uid, i, size) => as(db, 'authenticated', uid, t => t.q(`update storage.objects set metadata = $2 where name = $1 returning id`, [nm(uid, i), JSON.stringify({ size })]));
+  // сценарий sec-checks-v2 R6
+  await ins(A, 1, 1);
+  assert.equal((await upd(A, 1, 209715200)).length, 1, 'пока занято < квоты, перезапись проходит (как и INSERT)');
+  await rejects(ins(A, 2, 1), /row-level security/, 'INSERT при превышении');
+  await rejects(upd(A, 1, 10485760), /row-level security/, 'UPDATE при превышении — тоже отказ');
+  // глобальный предохранитель в UPDATE
+  await ins(B, 1, 1);
+  await db.query(`insert into storage.objects (bucket_id, name, metadata) values ('pages', $1, '{"size": 700000000}')`, [`${randomUUID()}/${HASH}.jpg`]);
+  await rejects(upd(B, 1, 2), /row-level security/, 'UPDATE при глобальном пределе');
+  // лимит числа файлов
+  const C = await newUser(db);
+  await db.query(`delete from storage.objects where metadata->>'size' = '700000000'`);
+  await db.query(`insert into storage.objects (bucket_id, name, metadata) select 'pages', $1 || '/' || encode(sha256(g::text::bytea), 'hex') || '.png', '{"size":1}' from generate_series(1, 1999) g`, [C]);
+  await ins(C, 'x1', 1);
+  await rejects(ins(C, 'x2', 1), /row-level security/, '2001-й файл');
   await db.close();
 });
 
@@ -600,32 +634,34 @@ await test('S-4: прямой REST не обходит проверки sync_pus
 // ---------- push_subscriptions (S-2, S-6) ----------
 await test('S-2: endpoint только у известных push-сервисов; не больше 5 подписок на пользователя', async () => {
   const db = await migratedDb(); const A = await newUser(db);
-  const ins = ep => as(db, 'authenticated', A, t => t.q(`insert into public.push_subscriptions (endpoint,p256dh,auth) values ($1,$2,$3) returning id`, [ep, 'B'.repeat(87), 'a'.repeat(22)]));
+  const ins = ep => subscribe(db, A, ep);
   for (const bad of ['https://169.254.169.254/latest/meta-data', 'https://localhost:5432/x', 'https://attacker.example/1',
     'https://fcm.googleapis.com@evil.example/x', 'https://fcm.googleapis.com.evil.example/x', 'http://fcm.googleapis.com/fcm/send/x',
-    'https://evilpush.apple.com/x', 'https://notify.windows.com/x', 'https://fcm.googleapis.com:8443/x', 'https://fcm.googleapis.com/']) {
+    'https://evilpush.apple.com/x', 'https://notify.windows.com/x', 'https://fcm.googleapis.com:8443/x', 'https://fcm.googleapis.com/',
+    'https://notify.windows.com.evil.com/x', 'https://evilnotify.windows.com/x', 'https://FCM.googleapis.com/x', 'https://fcm.googleapis.com/\nx']) {
     await rejects(ins(bad), /check constraint/, bad);
   }
   for (const ok of ['https://fcm.googleapis.com/fcm/send/abc', 'https://updates.push.services.mozilla.com/wpush/v2/abc',
-    'https://web.push.apple.com/QGx', 'https://wns2-par02p.notify.windows.com/w/?token=abc', 'https://fcm.googleapis.com/fcm/send/def']) {
+    'https://web.push.apple.com/QGx', 'https://cloud.notify.windows.com/?token=AQE', 'https://fcm.googleapis.com/fcm/send/def']) {
     await ins(ok);
   }
   await rejects(ins('https://fcm.googleapis.com/fcm/send/sixth'), /too_many_subscriptions/);
   await db.close();
 });
 
-await test('S-6: чужой endpoint не «занимается» и не раскрывается; диспетчер шлёт только подпискам владельца', async () => {
+await test('S-6 / R-4: устройство принадлежит последнему подписавшемуся; чужие подписки не раскрываются', async () => {
   const db = await migratedDb(); const A = await newUser(db), B = await newUser(db);
   const ep = 'https://fcm.googleapis.com/fcm/send/shared';
-  const ins = uid => as(db, 'authenticated', uid, t => t.q(`insert into public.push_subscriptions (endpoint,p256dh,auth) values ($1,$2,$3) returning id`, [ep, 'B'.repeat(87), 'a'.repeat(22)]));
-  await ins(A);
-  await ins(B); // нет 23505 — существование endpoint у A не подтверждается
-  assert.equal((await as(db, 'authenticated', B, t => t.q('select * from public.push_subscriptions'))).length, 1);
-  assert.equal((await as(db, 'authenticated', A, t => t.q('select * from public.push_subscriptions'))).length, 1, 'подписка A на месте');
-  await rejects(ins(A), /push_subscriptions_user_endpoint_key/, 'дубль у самого себя — ошибка');
-  await as(db, 'service_role', '', t => t.q(`insert into public.reminders (user_id,key,fire_at,event_at,url) values ($1,$2, now() - interval '1 min', now() + interval '9 min', '/')`, [A, sha('r1')]));
+  await subscribe(db, A, ep, 'iPad');
+  await subscribe(db, A, 'https://fcm.googleapis.com/fcm/send/phoneA', 'Телефон');
+  // общий iPad: A не отписался, вошёл B — сценарий sec-checks-v2 R4
+  const idB = await subscribe(db, B, ep);
+  assert.ok(idB, 'ответ одинаковый — id своей строки, без признаков чужой подписки');
+  const all = (await db.query('select user_id, endpoint from public.push_subscriptions order by endpoint')).rows;
+  assert.deepEqual(all, [{ user_id: A, endpoint: 'https://fcm.googleapis.com/fcm/send/phoneA' }, { user_id: B, endpoint: ep }], 'на устройстве одна подписка — B; телефон A не тронут');
+  await as(db, 'service_role', '', t => t.q(`insert into public.reminders (user_id,key,fire_at,event_at,url,title) values ($1,$2, now() - interval '1 min', now() + interval '9 min', '/', 'Пара A')`, [A, sha('r1')]));
   const got = (await rpc(db, 'service_role', '', 'select public.claim_due_reminders(10) r')).r;
-  assert.equal(got.length, 1); assert.equal(got[0].subscriptions.length, 1); assert.equal(got[0].user_id, A);
+  assert.deepEqual(got[0].subscriptions.map(x => x.endpoint), ['https://fcm.googleapis.com/fcm/send/phoneA'], 'напоминания A не уходят на iPad B');
   await db.close();
 });
 
@@ -652,10 +688,10 @@ await test('S-10: url напоминания — только путь без с
   const now = Date.now(), iso = ms => new Date(now + ms).toISOString();
   const replace = url => rpc(db, 'authenticated', A, 'select public.reminders_replace($1, $2, $3::jsonb) r',
     [iso(0), iso(86400e3), JSON.stringify([{ key: sha(url), fire_at: iso(3600e3), event_at: iso(4000e3), url }])]);
-  for (const bad of ['/.//evil.com', '/a/../..//evil.com', '/./x', '/..', '/.', '/a/..?x=1', '//evil.com', '/\\evil.com', '/\t/evil', 'javascript:alert(1)', 'https://evil.com/', '/a\\b', '/\u0001/evil', '/x\u007f']) {
+  for (const bad of ['/.//evil.com', '/a/../..//evil.com', '/./x', '/..', '/.', '/a/..?x=1', '//evil.com', '/\\evil.com', '/\t/evil', 'javascript:alert(1)', 'https://evil.com/', '/a\\b', '/\u0001/evil', '/x\u007f', '/%2e%2e//evil.com', '/%2E/%2F/evil.com', '/a/%2e%2e/%2e%2e//evil.com', '/%5cevil']) {
     await rejects(replace(bad), /bad_url/, JSON.stringify(bad));
   }
-  for (const ok of ['/', '/plan', '/?item=12', '/a.b/c', '/notes/..x', '/...']) await replace(ok);
+  for (const ok of ['/', '/plan', '/?item=12', '/a.b/c', '/notes/..x', '/...', '/?q=%D0%B0']) await replace(ok);
   // CHECK таблицы держит то же правило и для service_role
   await rejects(as(db, 'service_role', '', t => t.q(`insert into public.reminders (user_id,key,fire_at,event_at,url) values ($1,$2,now(),now(),'/a/../..//evil.com')`, [A, sha('u')])), /check constraint/);
   await db.close();
@@ -667,7 +703,7 @@ await test('security: search_path у всех функций; definer тольк
     where n.nspname in ('public','app_private') order by 1,2`)).rows;
   for (const r of rows) assert.ok((r.proconfig || []).includes('search_path=""'), `${r.nspname}.${r.proname}: search_path`);
   const definers = rows.filter(r => r.prosecdef && r.nspname === 'public').map(r => r.proname).sort();
-  assert.deepEqual(definers, ['claim_legacy_partition', 'legacy_partition_status', 'rate_limit_hit', 'reminders_replace', 'storage_global_ok']);
+  assert.deepEqual(definers, ['claim_legacy_partition', 'legacy_partition_status', 'push_subscribe', 'rate_limit_hit', 'reminders_replace', 'storage_global_ok']);
   for (const name of ['sync_push', 'claim_legacy_partition', 'reminders_replace']) {
     const cfg = rows.find(r => r.proname === name).proconfig;
     assert.ok(cfg.includes('statement_timeout=10s'), name + ': statement_timeout');
@@ -679,14 +715,36 @@ await test('security: search_path у всех функций; definer тольк
   await db.close();
 });
 
+await test('R-7: заменённый ключ HMAC не «размораживает» разделы — отказ вместо молчаливой работы', async () => {
+  const db = await migratedDb(); const A = await newUser(db), B = await newUser(db);
+  assert.equal((await rpc(db, 'service_role', '', 'select public.legacy_partition_status($1) r', [ACC_A])).r, 'open');
+  await claim(db, A, ACC_A);
+  const fp = (await db.query('select fp from app_private.legacy_key_check')).rows[0].fp;
+  assert.equal(fp, createHmac('sha256', HMAC_KEY).update('legacy-key-check').digest('hex'), 'отпечаток ключа записан при первом claim');
+  // ключ в Vault заменили
+  await db.query(`update vault.secrets set secret = $1 where name = 'legacy_claim_hmac_key'`, ['another-key-' + 'z'.repeat(40)]);
+  await rejects(legacy.push(db, ACC_A, [{ k: 'i:80', t: 'i', u: 1, data: {} }], 1), /legacy_guard_misconfigured/, 'запись в заявленный раздел не открылась');
+  assert.equal((await rpc(db, 'service_role', '', 'select public.legacy_partition_status($1) r', [ACC_A])).r, 'unavailable');
+  assert.deepEqual(await claim(db, B, ACC_A), { claimed: 0, error: 'key_mismatch' }, 'чужой claim невозможен');
+  // ключ вернули — всё снова работает
+  await db.query(`update vault.secrets set secret = $1 where name = 'legacy_claim_hmac_key'`, [HMAC_KEY]);
+  assert.equal((await rpc(db, 'service_role', '', 'select public.legacy_partition_status($1) r', [ACC_A])).r, 'claimed');
+  await db.close();
+});
+
 await test('откат (down) возвращает исходную схему и данные; up → down → up повторяем', async () => {
   const db = await legacyDb();
   const before = await snapshot(db);
+  // R-8: откат не возвращает anon/authenticated права на sync_records — ожидаемое отличие ровно в этом
+  const expected = structuredClone(before);
+  const sr = expected.relations.find(r => r.nspname === 'public' && r.relname === 'sync_records');
+  sr.acl = sr.acl.split(',').filter(a => !/^(anon|authenticated)=/.test(a)).join(',');
   await applyUps(db);
   await applyDowns(db);
-  assert.deepEqual(await snapshot(db), before);
+  assert.deepEqual(await snapshot(db), expected);
   await applyUps(db); await applyDowns(db);
-  assert.deepEqual(await snapshot(db), before);
+  assert.deepEqual(await snapshot(db), expected);
+  assert.equal((await db.query(`select has_table_privilege('anon', 'public.sync_records', 'select') a`)).rows[0].a, false);
   await db.close();
 });
 

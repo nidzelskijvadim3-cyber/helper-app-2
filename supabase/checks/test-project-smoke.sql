@@ -83,7 +83,7 @@ begin
   exception when insufficient_privilege then null;
   end;
   begin
-    insert into public.push_subscriptions (endpoint, p256dh, auth) values ('https://attacker.example/x', repeat('B', 87), repeat('a', 22));
+    perform public.push_subscribe('https://attacker.example/x', repeat('B', 87), repeat('a', 22), '');
     raise exception 'CHECK FAILED 3b: arbitrary push endpoint accepted';
   exception when check_violation then null;
   end;
