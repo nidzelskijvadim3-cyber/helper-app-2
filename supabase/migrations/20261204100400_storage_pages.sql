@@ -6,6 +6,10 @@
 -- в своей папке. Ограничения бакета: 10 MiB на файл, только image/jpeg, image/png, image/webp.
 -- upsert в Supabase Storage требует SELECT + INSERT + UPDATE — поэтому политика UPDATE тоже есть
 -- (повторная загрузка того же sha256 идемпотентна).
+-- S-3: квота применяется в политике INSERT — новый файл принимается, только пока занятый объём
+-- пользователя меньше квоты. Размер нового файла политика не видит (Storage API проверяет права до
+-- загрузки, metadata.size в этот момент может отсутствовать), поэтому превышение возможно не более
+-- чем на один файл (<= 10 MiB лимита бакета).
 
 begin;
 
@@ -15,6 +19,46 @@ on conflict (id) do update
   set public = false,
       file_size_limit = excluded.file_size_limit,
       allowed_mime_types = excluded.allowed_mime_types;
+
+-- Объём файлов пользователя в бакете pages (ADR-0004 п. 4). SECURITY INVOKER: читает
+-- storage.objects с правами пользователя, RLS ниже оставляет только его файлы.
+-- quota — 100 MiB на пользователя: консервативно при открытой регистрации (решение CEO D-7) вместо
+-- предложенных 200 MiB. Меняется только здесь: политика pages_insert_own берёт квоту из этой функции.
+create or replace function public.storage_usage()
+returns jsonb
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select jsonb_build_object(
+    'bytes', coalesce(sum((o.metadata ->> 'size')::bigint), 0),
+    'quota', 104857600
+  )
+  from storage.objects o
+  where o.bucket_id = 'pages'
+    and (storage.foldername(o.name))[1] = (select auth.uid()::text);
+$$;
+
+revoke all on function public.storage_usage() from public, anon;
+grant execute on function public.storage_usage() to authenticated, service_role;
+
+-- Глобальный предохранитель (D-7): все файлы бакета pages вместе < 700 MiB (70% Storage Free 1 GB,
+-- https://supabase.com/pricing; порог перехода на Pro по ADR-0004). SECURITY DEFINER: пользователь
+-- не видит чужих файлов, но политике нужна сумма по всем. Отдаёт только boolean.
+create or replace function public.storage_global_ok()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(sum((o.metadata ->> 'size')::bigint), 0) < 734003200
+  from storage.objects o
+  where o.bucket_id = 'pages';
+$$;
+revoke all on function public.storage_global_ok() from public, anon;
+grant execute on function public.storage_global_ok() to authenticated, service_role;
 
 drop policy if exists pages_select_own on storage.objects;
 create policy pages_select_own on storage.objects
@@ -31,6 +75,8 @@ create policy pages_insert_own on storage.objects
     bucket_id = 'pages'
     and (storage.foldername(name))[1] = (select auth.uid()::text)
     and name ~ '^[0-9a-f-]{36}/[0-9a-f]{64}\.(jpg|png|webp)$'
+    and (select (u ->> 'bytes')::bigint < (u ->> 'quota')::bigint from public.storage_usage() u)
+    and (select public.storage_global_ok())
   );
 
 drop policy if exists pages_update_own on storage.objects;
@@ -53,27 +99,5 @@ create policy pages_delete_own on storage.objects
     bucket_id = 'pages'
     and (storage.foldername(name))[1] = (select auth.uid()::text)
   );
-
--- Объём файлов пользователя в бакете pages (ADR-0004 п. 4). SECURITY INVOKER: читает
--- storage.objects с правами пользователя, RLS выше оставляет только его файлы.
--- quota — предложение архитектора 200 MiB; окончательное число выбирает CEO (меняется здесь).
-create or replace function public.storage_usage()
-returns jsonb
-language sql
-stable
-security invoker
-set search_path = ''
-as $$
-  select jsonb_build_object(
-    'bytes', coalesce(sum((o.metadata ->> 'size')::bigint), 0),
-    'quota', 209715200
-  )
-  from storage.objects o
-  where o.bucket_id = 'pages'
-    and (storage.foldername(o.name))[1] = (select auth.uid()::text);
-$$;
-
-revoke all on function public.storage_usage() from public, anon;
-grant execute on function public.storage_usage() to authenticated, service_role;
 
 commit;

@@ -1,7 +1,7 @@
 -- Откат 20261204100400_storage_pages.sql.
 -- Бакет удаляется, только если в нём нет файлов (иначе откат останавливается).
 -- Если Supabase запретит прямое удаление из storage.buckets, удалите пустой бакет pages в
--- Dashboard → Storage и выполните остальную часть скрипта (политики и функцию).
+-- Dashboard → Storage и выполните остальную часть скрипта (политики и функции).
 begin;
 
 do $$
@@ -11,11 +11,12 @@ begin
   end if;
 end $$;
 
-drop function if exists public.storage_usage();
 drop policy if exists pages_select_own on storage.objects;
 drop policy if exists pages_insert_own on storage.objects;
 drop policy if exists pages_update_own on storage.objects;
 drop policy if exists pages_delete_own on storage.objects;
+drop function if exists public.storage_usage();
+drop function if exists public.storage_global_ok();
 delete from storage.buckets where id = 'pages';
 
 commit;

@@ -1,6 +1,6 @@
 -- Откат 20261204100100_user_records.sql.
 -- Деструктивно: удаляет таблицу user_records. Если в ней есть строки, откат останавливается —
--- это данные пользователей (в том числе перенесённые из legacy-разделов). Без бэкапа не удалять.
+-- это данные пользователей (в том числе скопированные из legacy-разделов). Без бэкапа не удалять.
 begin;
 
 do $$
@@ -11,6 +11,9 @@ begin
 end $$;
 
 drop table if exists public.user_records;
-drop function if exists app_private.user_records_set_srv();
+drop function if exists app_private.user_records_before();
+drop function if exists app_private.user_records_quota();
+drop table if exists app_private.user_usage;
+drop table if exists app_private.global_usage;
 
 commit;

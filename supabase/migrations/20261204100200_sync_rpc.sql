@@ -19,6 +19,8 @@ language plpgsql
 volatile
 security invoker
 set search_path = ''
+set statement_timeout = '10s'
+set lock_timeout = '5s'
 as $$
 declare
   uid        uuid   := auth.uid();
@@ -34,6 +36,7 @@ declare
   accepted   int    := 0;
   skipped    int    := 0;
   rejected   jsonb  := '[]'::jsonb;
+  db_full    boolean;
 begin
   if uid is null then
     raise exception 'not_authenticated' using errcode = '42501';
@@ -48,6 +51,8 @@ begin
   if octet_length(records::text) > 4 * 1024 * 1024 then
     raise exception 'too_large_batch' using errcode = '22023', detail = 'max 4 MiB per call';
   end if;
+  -- 400 MiB = 80% базы Free (500 MB, https://supabase.com/pricing): дальше только надгробия
+  db_full := pg_database_size(current_database()) > 400 * 1024 * 1024;
 
   for rec in select value from jsonb_array_elements(records)
   loop
@@ -93,14 +98,29 @@ begin
       continue;
     end if;
 
+    -- глобальный предохранитель по фактическому размеру базы: надгробия проходят всегда
+    if db_full and not r_d then
+      rejected := rejected || jsonb_build_object('k', r_k, 'code', 'quota_global');
+      continue;
+    end if;
+
     -- атомарный LWW: побеждает строго больший u; равный u — пропуск (как в /api/sync)
-    insert into public.user_records as r (user_id, k, t, u, d, data)
-    values (uid, r_k, r_t, r_u, r_d, r_data)
-    on conflict (user_id, k) do update
-      set t = excluded.t, u = excluded.u, d = excluded.d, data = excluded.data
-      where excluded.u > r.u;
-    get diagnostics n = row_count;
-    if n > 0 then accepted := accepted + 1; else skipped := skipped + 1; end if;
+    -- квота пользователя (AFTER-триггер) отклоняет только эту запись, остальные пачки идут дальше
+    begin
+      insert into public.user_records as r (user_id, k, t, u, d, data)
+      values (uid, r_k, r_t, r_u, r_d, r_data)
+      on conflict (user_id, k) do update
+        set t = excluded.t, u = excluded.u, d = excluded.d, data = excluded.data
+        where excluded.u > r.u;
+      get diagnostics n = row_count;
+      if n > 0 then accepted := accepted + 1; else skipped := skipped + 1; end if;
+    exception when raise_exception then
+      if sqlerrm in ('quota_exceeded', 'quota_global') then
+        rejected := rejected || jsonb_build_object('k', r_k, 'code', sqlerrm);
+      else
+        raise;
+      end if;
+    end;
   end loop;
 
   return jsonb_build_object('accepted', accepted, 'skipped', skipped, 'rejected', rejected);
@@ -108,7 +128,7 @@ end;
 $$;
 
 comment on function public.sync_push(jsonb) is
-  'Запись пачки (<= 200, <= 4 MiB) в user_records текущего пользователя, атомарный LWW по u. Ответ {accepted, skipped, rejected:[{k, code}]}; code: bad_key | bad_value | clock_skew | too_large.';
+  'Запись пачки (<= 200, <= 4 MiB) в user_records текущего пользователя, атомарный LWW по u. Ответ {accepted, skipped, rejected:[{k, code}]}; code: bad_key | bad_value | clock_skew | too_large | quota_exceeded | quota_global. statement_timeout 10 s (ADR-0010 D2).';
 
 create or replace function public.sync_pull(since bigint default 0, lim int default 200)
 returns jsonb
