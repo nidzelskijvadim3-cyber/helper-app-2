@@ -3023,3 +3023,34 @@ input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)
 @media (max-width:767px){html{scroll-padding-bottom:calc(112px + env(safe-area-inset-bottom))}}
 /* G8 (2.4.7): шапка дня Тижня — кільце фокуса всередині кнопки, бо .wk2 (overflow:hidden, радіус 28) обрізає зовнішній відступ 3 px */
 .wk2-ch:focus-visible{outline-offset:-3px}
+
+/* ===== Вхід за кодом з листа (етап 3, app/auth.js) — «Скло»: картка --surface-hero на меш-градієнті ===== */
+.auth-boot{min-height:100vh}
+.auth{position:relative;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:var(--s-6) var(--s-4) calc(var(--s-8) + env(safe-area-inset-bottom))}
+.auth-top{position:absolute;top:var(--s-4);right:var(--s-4)}
+.auth-lang{width:112px;background:var(--seg-track)}
+.auth-lang button{min-height:44px;font-size:var(--fs-cap);font-weight:var(--fw-medium)}
+.auth-card{width:100%;max-width:440px;background:var(--surface-hero);border:1px solid var(--glass-bd);border-radius:var(--r-card);box-shadow:var(--shadow-card);padding:var(--s-8) var(--s-6)}
+.auth-logo{width:52px;height:52px;border-radius:var(--r-md);display:grid;place-items:center;background:var(--accent-soft2);color:var(--accent-tx);margin-bottom:var(--s-5)}
+.auth-h{font-size:var(--fs-t2);margin:0 0 var(--s-2)}
+.auth-h:focus{outline:none}
+.auth-p{color:var(--tx2);font-size:var(--fs-sm);line-height:var(--lh-body);margin:0 0 var(--s-5)}
+.auth-mail{color:var(--tx);font-weight:var(--fw-semibold);overflow-wrap:anywhere}
+.auth-note{margin:0 0 var(--s-3);padding:var(--s-3);border-radius:var(--r-md);background:var(--accent-soft);color:var(--tx);font-size:var(--fs-sm)}
+.auth .flab{margin-bottom:var(--s-2)}
+.auth input{min-height:48px}
+.auth-code{font-size:28px;letter-spacing:.4em;text-align:center;padding-left:.4em}
+.auth .hint{margin-top:var(--s-2)}
+.auth-err{font-size:var(--fs-cap);font-weight:var(--fw-medium)}
+.auth-ok{color:var(--ok-tx)}
+.auth-go{width:100%;margin-top:var(--s-5)}
+.auth-alt{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s-2);margin-top:var(--s-4)}
+.auth-alt .lnk{font-size:var(--fs-cap)}
+.auth-st{min-height:1.4em;text-align:center}
+@media(max-width:599px){.auth{justify-content:flex-start;padding-top:calc(var(--s-16) + var(--s-4))}.auth-card{padding:var(--s-6) var(--s-5);border-radius:var(--r-xl)}}
+/* Налаштування → Акаунт */
+.accc-me{display:flex;flex-direction:column;gap:2px;margin:0 0 var(--s-3)}
+.accc-mail{font-size:var(--fs-body);font-weight:var(--fw-semibold);overflow-wrap:anywhere}
+.accc-r{flex-wrap:wrap}
+.accc-del{margin-top:var(--s-5);padding-top:var(--s-4);border-top:1px solid var(--bd2)}
+.accc-del .hint{margin-top:var(--s-2)}

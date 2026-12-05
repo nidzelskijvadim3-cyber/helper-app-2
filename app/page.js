@@ -14,6 +14,7 @@ import { WeekView, MonthView, weekStart, addD as addDay } from './planviews';
 import { parseICS, expandICS, mergeICS } from './ics';
 import { localParse } from './qparse';
 import { PwaBar } from './pwa';
+import { AuthGate, AccountCard, useAuth } from './auth';
 import { isNetErr, syncStateOf } from './neterr';
 import { buildBackup, downloadBlob, backupName, inspectBackup, applyBackup, getBkMeta, setBkMeta } from './backup';
 import { SC, SC_GROUPS, scFind, inField, composing, oneKeysOn, setOneKeys, keyLabel, announce } from './shortcuts';
@@ -230,7 +231,11 @@ const relDate = ts => {
   return diff === 0 ? tr("сьогодні") : diff === 1 ? tr("вчора") : d.toLocaleDateString(loc(), { day: 'numeric', month: 'short' });
 };
 
-export default function Home() {
+// Застосунок за воротами входу (етап 3): без env Supabase AuthGate просто показує його, як раніше.
+export default function Home() { return <AuthGate><App /></AuthGate>; }
+
+function App() {
+  const auth = useAuth();
   const [tab, setTab] = useState('today');
   const [items, setItems] = useState([]);
   const [cap, setCap] = useState([3, 2, 2, 2, 2, 2, 3]);
@@ -1307,7 +1312,7 @@ export default function Home() {
   const meDot = sy.state === 'error' ? 'err' : bkStale ? 'bk' : '';
   const syncTxt = sy.state === 'error' ? tr("Помилка синхронізації") : sy.on ? tr("Синхронізацію ввімкнено") : tr("Синхронізацію вимкнено");
   const acc = activeAccount();
-  const meLetter = (acc && acc.name ? String(acc.name).trim().charAt(0).toUpperCase() : '') || tr("Я");
+  const meLetter = (auth.enabled && auth.email ? auth.email.charAt(0).toUpperCase() : acc && acc.name ? String(acc.name).trim().charAt(0).toUpperCase() : '') || tr("Я");
 
   return (
     <div className={'wrap' + (tab === 'ai' ? ' t-ai' : '')}>
@@ -1514,7 +1519,8 @@ export default function Home() {
 
       {tab === 'set' && (() => {
         const cLang = <div className="card"><div className="sec">Мова / Sprache</div><div className="seg" role="group" aria-label="Мова / Sprache">{[['uk', 'Українська'], ['de', 'Deutsch']].map(([k, n]) => <button key={k} lang={k} className={ui.lang === k ? 'on' : ''} aria-pressed={ui.lang === k} onClick={() => setUi({ ...ui, lang: k })}>{n}</button>)}</div></div>;
-        const cAcc = <div className="card"><div className="sec">{tr("Акаунт")}</div>
+        const cAcc = <div className="card"><div className="sec">{auth.enabled ? tr("Старий акаунт синхронізації") : tr("Акаунт")}</div>
+          {auth.enabled && <p className="hint" style={{ margin: '0 0 10px' }}>{tr("До перенесення даних в акаунт (наступне оновлення) синхронізація працює як раніше — через імʼя та пароль.")}</p>}
           <div className="sub" style={{ marginBottom: 10 }}>{activeAccount() ? tr("Вхід виконано як") + ': ' + activeAccount().name : tr("Локальний профіль (без акаунта)")}</div>
           {(listAccounts().length > 0) && <div className="prow">{listAccounts().map(a => <button key={a.id} className={'chip' + (a.id === getActiveId() ? ' on' : '')} style={{ margin: 0 }} onClick={() => switchAcc(a.id)}>{a.name}</button>)}{getActiveId() && <button className="chip" style={{ margin: 0 }} onClick={() => switchAcc('')}>{tr("Локальний профіль")}</button>}</div>}
           <div className="sec" style={{ marginTop: 14 }}>{tr("Створити акаунт або увійти")}</div>
@@ -1656,7 +1662,7 @@ export default function Home() {
           ['day', tr("Мій день"), 'today', day.dayWin[1].s + '–' + day.dayWin[1].e, tr("Звідси План знає, коли у вас вільно і скільки навчання ставити на день."), cDay],
           ['pairs', tr("Розклад пар"), 'cal', [ics.url ? 'iCal' : '', pairs.length ? tfp(pairs.length, ["{n} вручну", "{n} вручну", "{n} вручну"]) : ''].filter(Boolean).join(' · '), tr("Пари вводяться один раз на семестр і повторюються щотижня."), cPairs],
           ['gen', tr("Загальні"), 'set', (ui.lang === 'de' ? 'Deutsch' : 'Українська'), tr("Мова інтерфейсу й тема."), <>{cLang}{cTheme}</>],
-          ['acc', tr("Акаунт"), 'user', activeAccount() ? activeAccount().name : tr("Локальний"), tr("Один акаунт на кількох пристроях."), cAcc],
+          ['acc', tr("Акаунт"), 'user', auth.enabled ? auth.email : activeAccount() ? activeAccount().name : tr("Локальний"), tr("Один акаунт на кількох пристроях."), auth.enabled ? <><AccountCard onBackup={saveBackup} backupBusy={bkBusy} />{cAcc}</> : cAcc],
           ['sync', tr("Синхронізація"), 'sync', sy.on ? tr("Увімкнено") : tr("Вимкнено"), tr("Обмін даними між пристроями цього акаунта."), cSync],
           ['data', tr("Дані"), 'data', bkm.last ? new Date(bkm.last).toLocaleDateString(loc(), { day: 'numeric', month: 'short' }) : '', tr("Резервна копія у файл і відновлення з неї."), cData],
           ['learn', tr("Навчання"), 'study', '', tr("Скільки нових карток додавати щодня."), cNew],
