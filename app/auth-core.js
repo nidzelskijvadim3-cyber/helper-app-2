@@ -1,0 +1,130 @@
+// Вхід за кодом з листа (етап 3, ADR-0001, ADR-0009, D-5, D-7): чиста логіка без React і без браузерних API.
+// Покрито scripts/auth.test.mjs (Node, без мережі; supabase-js — з підміненим fetch).
+
+// Ключ сесії supabase-js у localStorage. Свій, а не типовий sb-<ref>-auth-token: так вихід і очищення пристрою
+// знають точне імʼя, а ворота читають сесію без запуску клієнта.
+export const AUTH_KEY = 'helper-auth';
+export const CODE_LEN = 6; // довжина коду: Supabase → Authentication → Email → «Email OTP Length» = 6
+export const RESEND_S = 60; // повторна відправка не частіше 1 разу на 60 с (обмеження Supabase на користувача)
+export const OTP_TTL_S = 3600; // строк коду: Supabase → «Email OTP Expiration» (типово 3600 с); лише для тексту помилки
+
+// Налаштування з env: обидві змінні задані й URL коректний. Інакше вхід вимкнено — застосунок працює як до етапу 3.
+export function authConfig(url, key) {
+  const u = String(url || '').trim(), k = String(key || '').trim();
+  if (!u || !k) return null;
+  try {
+    const p = new URL(u);
+    const local = p.hostname === 'localhost' || p.hostname === '127.0.0.1';
+    if (p.protocol !== 'https:' && !(local && p.protocol === 'http:')) return null;
+  } catch (e) { return null; }
+  return { url: u.replace(/\/+$/, ''), key: k };
+}
+
+// Параметри клієнта supabase-js (ТЗ етапу 3): сесія в localStorage, автооновлення токена, без розбору URL
+// (вхід лише кодом, magic link не використовуємо — ADR-0001).
+export const clientOptions = (storage, fetchImpl) => ({
+  auth: { storageKey: AUTH_KEY, storage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, flowType: 'implicit' },
+  ...(fetchImpl ? { global: { fetch: fetchImpl } } : {}),
+});
+
+// Збережена сесія (рядок із localStorage) → { email, userId } або null.
+// Ворота дивляться саме на сховище: supabase-js видаляє сесію лише тоді, коли Auth її відхилив (400/401),
+// а мережеву помилку під час оновлення токена лишає (AuthRetryableFetchError). Тому «сесія є в сховищі» = «вхід виконано»,
+// навіть якщо access-токен прострочений і мережі немає (ADR-0009 п. 2: мережева помилка — не вихід).
+export function parseStored(raw) {
+  if (!raw) return null;
+  let s; try { s = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return null; }
+  if (!s || typeof s !== 'object') return null;
+  if (s.currentSession && typeof s.currentSession === 'object') s = s.currentSession; // старий формат supabase-js
+  if (typeof s.refresh_token !== 'string' || !s.refresh_token || !s.user || typeof s.user.id !== 'string') return null;
+  return { email: typeof s.user.email === 'string' ? s.user.email : '', userId: s.user.id };
+}
+
+// Ворота (D-3, D-5): без налаштувань — застосунок як раніше; із сесією — застосунок (і офлайн теж);
+// без сесії — лише екран входа, а без мережі — «Потрібен інтернет для першого входу».
+export function gateState({ enabled, stored, online }) {
+  if (!enabled) return 'app';
+  if (stored) return 'app';
+  return online ? 'login' : 'offline';
+}
+
+// Подія supabase-js → новий стан воріт. SIGNED_OUT приходить і після нашого «Вийти», і коли Auth відхилив
+// refresh-токен (сесію відкликано, акаунт видалено). Вирішує сховище: поки сесія там є, лишаємось у застосунку.
+export function gateAfterEvent({ event, stored, online, current }) {
+  if (stored) return { gate: 'app', notice: '' };
+  if (event === 'SIGNED_OUT' && current === 'app') return { gate: online ? 'login' : 'offline', notice: 'ended' };
+  return { gate: current === 'app' ? (online ? 'login' : 'offline') : current, notice: '' };
+}
+
+// ---------- Форма входу ----------
+export const normEmail = s => String(s || '').trim().toLowerCase();
+// Перевірка лише форми адреси; чи існує поштова скринька, знає тільки сервер.
+export const validEmail = s => { const e = normEmail(s); return e.length <= 254 && /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(e); };
+// Код: лише цифри; вставка «123 456» або «Код: 123456» теж працює.
+export const cleanCode = s => String(s || '').replace(/\D/g, '').slice(0, CODE_LEN);
+export const resendLeft = (sentAt, now) => (sentAt ? Math.max(0, RESEND_S - Math.floor((now - sentAt) / 1000)) : 0);
+
+export const otpInit = { step: 'email', email: '', code: '', busy: false, err: '', sentAt: 0, info: '' };
+// Стан форми: step 'email' → 'code'; busy — запит у дорозі (кнопка заблокована, ввід не губиться);
+// err — ключ помилки (див. AUTH_ERR в auth.js); info — ненавʼязливе повідомлення (код надіслано ще раз).
+export function otpReducer(s, a) {
+  switch (a.type) {
+    case 'email': return { ...s, email: a.value, err: s.err === 'email' ? '' : s.err };
+    case 'code': return { ...s, code: cleanCode(a.value), err: s.err === 'code' || s.err === 'invalid' || s.err === 'expired' ? '' : s.err };
+    case 'send': return validEmail(s.email) ? { ...s, busy: true, err: '', info: '' } : { ...s, err: 'email' };
+    case 'sent': return { ...s, busy: false, step: 'code', email: normEmail(s.email), sentAt: a.at, code: a.resend ? '' : s.code, err: '', info: a.resend ? 'resent' : '' };
+    case 'verify': return s.code.length === CODE_LEN ? { ...s, busy: true, err: '', info: '' } : { ...s, err: 'code' };
+    case 'fail': return { ...s, busy: false, err: a.err || 'unknown' };
+    case 'back': return { ...otpInit, email: s.email };
+    case 'done': return { ...s, busy: false, step: 'done', err: '' };
+    default: return s;
+  }
+}
+
+// Помилки supabase-js → ключ для тексту. online — navigator.onLine у момент помилки.
+// verifyOtp повертає otp_expired і для неправильного, і для простроченого коду («Token has expired or is invalid»);
+// розрізняємо за часом від відправки: старше за строк коду → 'expired', інакше → 'invalid'.
+export function classifyAuthError(err, { online = true, sentAt = 0, now = Date.now(), phase = 'send' } = {}) {
+  if (!err) return '';
+  const code = err.code || '', status = Number(err.status) || 0;
+  if (err.name === 'AuthRetryableFetchError' || err.code === 'net' || (status === 0 && /fetch|network|load failed/i.test(String(err.message || '')))) {
+    if (!online) return 'offline';
+    return status >= 500 ? 'server' : 'unreachable';
+  }
+  if (status === 429 || code === 'over_request_rate_limit' || code === 'over_email_send_rate_limit') return phase === 'verify' ? 'tooMany' : 'tooManySend';
+  if (code === 'otp_expired' || code === 'invalid_credentials' || (phase === 'verify' && (status === 401 || status === 403))) {
+    return sentAt && now - sentAt > OTP_TTL_S * 1000 ? 'expired' : 'invalid';
+  }
+  if (code === 'email_address_invalid' || code === 'validation_failed') return phase === 'verify' ? 'invalid' : 'email';
+  if (code === 'captcha_failed') return 'captcha';
+  if (code === 'signup_disabled' || code === 'otp_disabled' || code === 'email_provider_disabled' || code === 'email_address_not_authorized') return 'unavailable';
+  if (status >= 500) return 'server';
+  return 'unknown';
+}
+
+// Тонкі обгортки над supabase-js (client — створений клієнт або мок з тим самим інтерфейсом).
+// Відкрита реєстрація (D-7): shouldCreateUser: true, і відповідь однакова для нової та наявної адреси —
+// з тексту не видно, чи існує акаунт (PRD US-C01). captchaToken — місце для Cloudflare Turnstile (підключиться пізніше).
+export async function sendCode(client, email, { captchaToken } = {}) {
+  const options = { shouldCreateUser: true };
+  if (captchaToken) options.captchaToken = captchaToken;
+  try {
+    const { error } = await client.auth.signInWithOtp({ email: normEmail(email), options });
+    return error ? { ok: false, error } : { ok: true };
+  } catch (e) { return { ok: false, error: e }; }
+}
+export async function verifyCode(client, email, code) {
+  try {
+    const { data, error } = await client.auth.verifyOtp({ email: normEmail(email), token: cleanCode(code), type: 'email' });
+    if (error) return { ok: false, error };
+    if (!data || !data.session) return { ok: false, error: { code: 'otp_expired', status: 403 } };
+    return { ok: true, session: data.session };
+  } catch (e) { return { ok: false, error: e }; }
+}
+
+// ---------- Вихід: очищення пристрою (ADR-0001 п. 5, ADR-0009 п. 5) ----------
+// Видаляються всі ключі застосунку «helper-*» (дані, черги синхронізації, посилання iCal, пароль ШІ, вкладки, налаштування
+// редактора), крім технічних прапорців пристрою, у яких немає даних користувача. IndexedDB — усі бази «helper-docs*».
+const KEEP = new Set(['helper-sw', 'helper-sw-warm', 'helper-auth-lang']);
+export const keysToWipe = keys => keys.filter(k => typeof k === 'string' && k.startsWith('helper') && !KEEP.has(k));
+export const dbsToWipe = names => names.filter(n => typeof n === 'string' && n.startsWith('helper-docs'));

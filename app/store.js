@@ -22,11 +22,14 @@ function open() {
         };
       }
     };
-    r.onsuccess = () => res(r.result);
+    // Інша вкладка або вихід з акаунта видаляє базу (deleteDatabase) — закриваємо зʼєднання, щоб не блокувати.
+    r.onsuccess = () => { const d = r.result; d.onversionchange = () => { d.close(); dbp = null; }; res(d); };
     r.onerror = () => rej(r.error);
   });
 }
 const db = () => dbp || (dbp = open().catch(e => { dbp = null; throw e; }));
+// Закрити зʼєднання перед видаленням бази (вихід з акаунта, auth.js).
+export async function closeDb() { const p = dbp; dbp = null; if (p) { try { (await p).close(); } catch (e) {} } }
 async function run(stores, mode, fn) {
   const d = await db();
   return new Promise((res, rej) => {
