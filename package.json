@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",
-    "@supabase/supabase-js": "2.120.0",
+    "@supabase/supabase-js": "2.119.2",
     "jspdf": "4.2.1",
     "next": "15.5.29",
     "pdfjs-dist": "4.10.38",
