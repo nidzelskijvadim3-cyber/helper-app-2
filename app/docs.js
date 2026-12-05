@@ -1836,6 +1836,16 @@ function Editor({ doc, onSave, onClose, onAsk, aiCall, aiOn, onAiClose, startPag
   const leave = async () => { const nd = commitText() || d; try { const t = await makeThumb(nd); await flush({ thumb: t }, nd); } catch (e) {} };
   const close = async () => { await leave(); onClose(); };
   if (apiRef) apiRef.current = { leave };
+  // Редактор зникає без «Закрити» (вихід з акаунта ззовні: SIGNED_OUT ворота знімають увесь застосунок, етап 3, R-5):
+  // відкладене збереження (1,5 с) скасувалося б разом із незафіксованим текстом — зберігаємо одразу.
+  // Layout-cleanup: виконується до від'єднання DOM-refs (поле тексту ще на місці). Якщо змін немає — нічого не пишемо.
+  const unmountSave = useRef(null);
+  unmountSave.current = () => {
+    const nd = commitText() || d, sp = saved.current;
+    if (nd.pages.length === sp.length && nd.pages.every((p, i) => p === sp[i])) return;
+    flush(undefined, nd).catch(() => {});
+  };
+  useLayoutEffect(() => () => { try { unmountSave.current(); } catch (e) {} }, []);
   // Помічник: посилання [с. N] у відповіді відкриває цю сторінку (jump = { page, t })
   useEffect(() => { if (jump && jump.page) goPage(jump.page - 1); }, [jump]);
   // «Помічник» у шапці: на iPad (вікно ≥768) — права панель (≥1024 поруч, 768–1023 поверх; документ лишається відкритим, I4),
