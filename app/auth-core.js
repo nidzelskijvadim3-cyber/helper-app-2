@@ -6,7 +6,7 @@
 export const AUTH_KEY = 'helper-auth';
 export const CODE_LEN = 6; // довжина коду: Supabase → Authentication → Email → «Email OTP Length» = 6
 export const RESEND_S = 60; // повторна відправка не частіше 1 разу на 60 с (обмеження Supabase на користувача)
-export const OTP_TTL_S = 3600; // строк коду: Supabase → «Email OTP Expiration» (типово 3600 с); лише для тексту помилки
+export const OTP_TTL_S = 900; // строк коду: Supabase → «Email OTP Expiration» = 900 с (security A-1); лише для тексту помилки
 
 // Налаштування з env: обидві змінні задані й URL коректний. Інакше вхід вимкнено — застосунок працює як до етапу 3.
 export function authConfig(url, key) {
@@ -26,6 +26,21 @@ export const clientOptions = (storage, fetchImpl) => ({
   auth: { storageKey: AUTH_KEY, storage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, flowType: 'implicit' },
   ...(fetchImpl ? { global: { fetch: fetchImpl } } : {}),
 });
+
+// fetch для Auth (R-1, ADR-0009 п. 2). supabase-js видаляє сесію на будь-яку «не мережеву» відповідь на оновлення токена,
+// зокрема на 511 від captive portal (гостьовий Wi-Fi) або HTML-сторінку проксі. Справжня відповідь GoTrue — завжди JSON
+// (крім 204 на /logout), тож відповідь /auth/v1/* зі статусом 511 або без JSON перетворюємо на мережеву помилку (TypeError):
+// supabase-js тоді лишає сесію і повторить пізніше. Інші запити (PostgREST, Storage на етапі 4) не чіпаємо.
+export function makeAuthFetch(f) {
+  return async (url, opts) => {
+    const r = await f(url, opts);
+    if (!/\/auth\/v1\//.test(String(url && url.url ? url.url : url))) return r;
+    if (r.status === 204) return r;
+    const ct = (r.headers && r.headers.get && r.headers.get('content-type')) || '';
+    if (r.status === 511 || !/json/i.test(ct)) throw new TypeError('Network error: not an Auth response (' + r.status + ')');
+    return r;
+  };
+}
 
 // Збережена сесія (рядок із localStorage) → { email, userId } або null.
 // Ворота дивляться саме на сховище: supabase-js видаляє сесію лише тоді, коли Auth її відхилив (400/401),
@@ -54,6 +69,22 @@ export function gateAfterEvent({ event, stored, online, current }) {
   if (stored) return { gate: 'app', notice: '' };
   if (event === 'SIGNED_OUT' && current === 'app') return { gate: online ? 'login' : 'offline', notice: 'ended' };
   return { gate: current === 'app' ? (online ? 'login' : 'offline') : current, notice: '' };
+}
+
+// Подія storage для ключа сесії з іншої вкладки → подія для gateAfterEvent (R-4).
+export const storageEvent = newValue => (newValue ? 'SIGNED_IN' : 'SIGNED_OUT');
+
+// ---------- Власник даних на пристрої (R-2, підготовка до етапу 4) ----------
+// Під час входу запамʼятовуємо, чий це пристрій (userId першого входу). Етап 3 нічого з цим не робить, крім попередження:
+// якщо увійшов інший користувач, а дані попереднього лишились (вихід до етапу 4 їх не видаляє), власника НЕ перезаписуємо —
+// етап 4 має побачити розбіжність і спитати, перш ніж переносити ці дані в акаунт.
+// TODO(етап 4): перед перенесенням локальних даних в акаунт звіряти helper-auth-owner з session.user.id.
+export const OWNER_KEY = 'helper-auth-owner';
+export function ownerOnSignIn(prev, userId, hasData) {
+  if (!userId) return { write: false, warn: false };
+  if (!prev) return { write: true, warn: false };
+  if (prev === userId) return { write: false, warn: false };
+  return hasData ? { write: false, warn: true } : { write: true, warn: false };
 }
 
 // ---------- Форма входу ----------

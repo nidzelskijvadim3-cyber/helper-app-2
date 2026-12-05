@@ -7,6 +7,7 @@ import {
   AUTH_KEY, CODE_LEN, authConfig, clientOptions, parseStored, gateState, gateAfterEvent,
   otpInit, otpReducer, validEmail, normEmail, cleanCode, resendLeft, classifyAuthError,
   sendCode, verifyCode, keysToWipe, dbsToWipe, signOutKeys, WIPE_ON_SIGNOUT,
+  makeAuthFetch, ownerOnSignIn, OWNER_KEY, storageEvent, OTP_TTL_S,
 } from '../app/auth-core.js';
 
 let n = 0;
@@ -118,7 +119,9 @@ test('помилки мережі: немає інтернету / сервер 
 test('помилки коду: неправильний / прострочений (за часом від відправки)', () => {
   const e = { name: 'AuthApiError', status: 403, code: 'otp_expired', message: 'Token has expired or is invalid' };
   assert.equal(classifyAuthError(e, { phase: 'verify', sentAt: 1000, now: 1000 + 60e3 }), 'invalid');
-  assert.equal(classifyAuthError(e, { phase: 'verify', sentAt: 1000, now: 1000 + 3601e3 }), 'expired');
+  assert.equal(OTP_TTL_S, 900, 'як у дашборді (security A-1)');
+  assert.equal(classifyAuthError(e, { phase: 'verify', sentAt: 1000, now: 1000 + 899e3 }), 'invalid');
+  assert.equal(classifyAuthError(e, { phase: 'verify', sentAt: 1000, now: 1000 + 901e3 }), 'expired');
   assert.equal(classifyAuthError({ status: 403 }, { phase: 'verify', sentAt: 1, now: 2 }), 'invalid');
 });
 test('помилки ліміту: забагато спроб входу / запитів коду', () => {
@@ -189,9 +192,20 @@ const memStorage = (init = {}) => { const m = new Map(Object.entries(init)); ret
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const nowS = () => Math.floor(Date.now() / 1000);
 const storedSession = expAt => JSON.stringify({ access_token: jwt(expAt), token_type: 'bearer', expires_in: 3600, expires_at: expAt, refresh_token: 'rt-1', user: { id: 'u1', aud: 'authenticated', email: 'stud@example.com' } });
-function mkClient(storage, fetchImpl) {
-  const c = createClient(URL0, 'sb_publishable_test', clientOptions(storage, fetchImpl));
-  return c;
+// Як у браузері (app/supa.js): fetch загорнутий у makeAuthFetch. raw = true — без обгортки (перевірка, що тест ловить баг).
+function mkClient(storage, fetchImpl, { raw = false } = {}) {
+  return createClient(URL0, 'sb_publishable_test', clientOptions(storage, raw ? fetchImpl : makeAuthFetch(fetchImpl)));
+}
+const html = (status, body = '<html><body>Login to Wi-Fi</body></html>') => new Response(body, { status, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+// Запуск клієнта з простроченим токеном і відповіддю refresh = resp. getSession може довго ретраїти — чекаємо не більше 300 мс.
+async function refreshWith(resp, opts) {
+  const st = memStorage({ [AUTH_KEY]: storedSession(nowS() - 60) });
+  const c = mkClient(st, async () => (typeof resp === 'function' ? resp() : resp.clone()), opts);
+  const events = []; c.auth.onAuthStateChange(e => events.push(e));
+  await Promise.race([c.auth.getSession().catch(() => {}), new Promise(r => setTimeout(r, 300))]);
+  await new Promise(r => setTimeout(r, 20));
+  await done(c);
+  return { kept: st.m.has(AUTH_KEY), signedOut: events.includes('SIGNED_OUT') };
 }
 const done = async c => { try { await c.auth.stopAutoRefresh(); } catch (e) {} };
 
@@ -261,6 +275,53 @@ test('supabase-js: неправильний код (403 otp_expired) → «Ко�
   assert.equal(st.m.has(AUTH_KEY), false);
   await done(c);
 });
+// ---------- R-1: captive portal / проксі не «виходять» з акаунта ----------
+test('R-1: 511 HTML (captive portal) на оновлення токена — сесія лишається, SIGNED_OUT немає', async () => {
+  assert.deepEqual(await refreshWith(html(511)), { kept: true, signedOut: false });
+});
+test('R-1: 200 HTML (портал підміняє сторінку) — сесія лишається', async () => {
+  assert.deepEqual(await refreshWith(html(200)), { kept: true, signedOut: false });
+});
+test('R-1: 403 HTML від проксі — сесія лишається', async () => {
+  assert.deepEqual(await refreshWith(html(403)), { kept: true, signedOut: false });
+});
+test('R-1: справжня відмова Auth (400 JSON refresh_token_not_found) — як і раніше, вихід', async () => {
+  const r = await refreshWith(() => json(400, { code: 400, error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token' }));
+  assert.deepEqual(r, { kept: false, signedOut: true });
+});
+test('R-1: без обгортки supabase-js на 511 HTML видаляє сесію (тест ловить баг)', async () => {
+  assert.deepEqual(await refreshWith(html(511), { raw: true }), { kept: false, signedOut: true });
+});
+test('makeAuthFetch: не-Auth запити і 204 /logout не чіпає; HTML на /auth/v1 → TypeError', async () => {
+  const f = makeAuthFetch(async (u) => (String(u).includes('logout') ? new Response(null, { status: 204 }) : html(200)));
+  assert.equal((await f(URL0 + '/rest/v1/x')).status, 200, 'PostgREST/Storage — без змін');
+  assert.equal((await f(URL0 + '/auth/v1/logout?scope=local')).status, 204);
+  await assert.rejects(f(URL0 + '/auth/v1/token?grant_type=refresh_token'), TypeError);
+  const g = makeAuthFetch(async () => json(200, {}));
+  assert.equal((await g(URL0 + '/auth/v1/otp')).status, 200);
+});
+test('makeAuthFetch: помилка 511 у формі входу — «сервер недоступний», а не «невідома помилка»', async () => {
+  const c = mkClient(memStorage(), async () => html(511));
+  const r = await sendCode(c, 'a@b.de');
+  assert.equal(classifyAuthError(r.error, { online: true }), 'unreachable');
+  await done(c);
+});
+
+// ---------- R-2, R-4 ----------
+test('R-2: власник даних — записується при першому вході, не перезаписується, якщо дані іншого користувача лишились', () => {
+  assert.deepEqual(ownerOnSignIn('', 'u1', true), { write: true, warn: false });
+  assert.deepEqual(ownerOnSignIn('u1', 'u1', true), { write: false, warn: false });
+  assert.deepEqual(ownerOnSignIn('u1', 'u2', true), { write: false, warn: true });
+  assert.deepEqual(ownerOnSignIn('u1', 'u2', false), { write: true, warn: false });
+  assert.deepEqual(ownerOnSignIn('u1', '', true), { write: false, warn: false });
+  assert.equal(OWNER_KEY, 'helper-auth-owner');
+});
+test('R-4: вихід в іншій вкладці (ключ сесії видалено) → екран входу; оновлення токена там → лишаємось', () => {
+  assert.deepEqual(gateAfterEvent({ event: storageEvent(null), stored: null, online: true, current: 'app' }), { gate: 'login', notice: 'ended' });
+  assert.equal(gateAfterEvent({ event: storageEvent('{"x":1}'), stored: { userId: 'u' }, online: true, current: 'app' }).gate, 'app');
+  assert.equal(gateAfterEvent({ event: storageEvent('{"x":1}'), stored: { userId: 'u' }, online: true, current: 'login' }).gate, 'app', 'вхід в іншій вкладці');
+});
+
 test('supabase-js: «Вийти» (scope local) без мережі все одно прибирає сесію з пристрою', async () => {
   const st = memStorage({ [AUTH_KEY]: storedSession(nowS() + 3600) });
   const c = mkClient(st, async () => { throw new TypeError('Failed to fetch'); });

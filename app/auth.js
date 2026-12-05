@@ -3,7 +3,7 @@
 import { useState, useEffect, useReducer, useRef, useCallback, createContext, useContext } from 'react';
 import { t as tr, tf, setLang } from './i18n';
 import { authEnabled, getSupa, readStored } from './supa';
-import { gateState, gateAfterEvent, otpReducer, otpInit, classifyAuthError, sendCode, verifyCode, resendLeft, cleanCode, validEmail, CODE_LEN, signOutKeys, dbsToWipe, WIPE_ON_SIGNOUT } from './auth-core';
+import { gateState, gateAfterEvent, otpReducer, otpInit, classifyAuthError, sendCode, verifyCode, resendLeft, cleanCode, validEmail, CODE_LEN, signOutKeys, dbsToWipe, WIPE_ON_SIGNOUT, AUTH_KEY, OWNER_KEY, ownerOnSignIn, storageEvent } from './auth-core';
 import { closeDb } from './store';
 
 const LANG_KEY = 'helper-auth-lang';
@@ -106,8 +106,19 @@ function Gate({ children }) {
       sub = r && r.data && r.data.subscription;
     }).catch(() => {}); // чанк не завантажився офлайн — сесія у сховищі все одно пускає в застосунок
     const onOnline = () => { if (gateRef.current === 'offline') recheck(); };
+    // R-4: вихід або вхід в іншій вкладці. Подія storage приходить лише в інші вкладки; оновлення токена теж пише ключ —
+    // тоді сесія є, і ворота лишаються в застосунку. Не покладаємось на BroadcastChannel supabase-js: якщо signOut
+    // упреться в таймаут, він подію не розішле.
+    const onStorage = e => {
+      if (e.key !== AUTH_KEY || leaving.current) return;
+      const now = readStored(); setEmail(now ? now.email : '');
+      const next = gateAfterEvent({ event: storageEvent(e.newValue), stored: now, online: online(), current: gateRef.current });
+      if (next.gate !== gateRef.current) { if (next.gate !== 'app') applyPrefs(readPrefs()); setGate(next.gate); }
+      if (next.notice) setNotice(next.notice);
+    };
     window.addEventListener('online', onOnline);
-    return () => { live = false; window.removeEventListener('online', onOnline); if (sub) sub.unsubscribe(); };
+    window.addEventListener('storage', onStorage);
+    return () => { live = false; window.removeEventListener('online', onOnline); window.removeEventListener('storage', onStorage); if (sub) sub.unsubscribe(); };
   }, [recheck]);
 
   const signOut = useCallback(async () => {
@@ -124,12 +135,25 @@ function Gate({ children }) {
   if (gate === 'boot') return <div className="auth-boot" aria-busy="true" />;
   if (gate === 'app') return <AuthCtx.Provider value={{ enabled: true, email, signOut }}>{children}</AuthCtx.Provider>;
   return <AuthScreen gate={gate} notice={notice} prefs={prefs || readPrefs()} onPrefs={p => { setPrefs(p); applyPrefs(p); try { localStorage.setItem(LANG_KEY, p.lang); } catch (e) {} }}
-    onRetry={() => { recheck(); }} onDone={() => { setNotice(''); recheck(); }} />;
+    onRetry={() => { recheck(); }} onDone={() => { setNotice(''); rememberOwner(); recheck(); }} />;
+}
+
+// R-2: хто власник даних на цьому пристрої (підготовка до етапу 4, див. ownerOnSignIn). Поведінку етапу 3 не змінює.
+function rememberOwner() {
+  try {
+    const st = readStored(); if (!st) return;
+    const prev = localStorage.getItem(OWNER_KEY) || '';
+    const hasData = Object.keys(localStorage).some(k => k === 'helper-next' || k.startsWith('helper-next:'));
+    const r = ownerOnSignIn(prev, st.userId, hasData);
+    if (r.write) localStorage.setItem(OWNER_KEY, st.userId);
+    // TODO(етап 4): тут не лише попередження — запитати, що робити з даними попереднього власника, до будь-якого перенесення.
+    if (r.warn) console.warn('[auth] На пристрої є дані іншого користувача (helper-auth-owner не збігається). Перенесення в акаунт — лише після підтвердження (етап 4).');
+  } catch (e) {}
 }
 
 // ---------- Екран входу ----------
+// Мову модуля i18n виставляє applyPrefs (під час переходу на цей екран і при перемиканні UA/DE), не рендер (N-1).
 function AuthScreen({ gate, notice, prefs, onPrefs, onRetry, onDone }) {
-  setLang(prefs.lang);
   const langSw = <div className="seg auth-lang" role="group" aria-label="Мова / Sprache">{[['uk', 'UA'], ['de', 'DE']].map(([k, n]) =>
     <button key={k} lang={k} className={prefs.lang === k ? 'on' : ''} aria-pressed={prefs.lang === k} aria-label={k === 'uk' ? 'Українська' : 'Deutsch'} onClick={() => onPrefs({ ...prefs, lang: k })}>{n}</button>)}</div>;
   return <main className="auth" lang={prefs.lang === 'de' ? 'de' : 'uk'}>
