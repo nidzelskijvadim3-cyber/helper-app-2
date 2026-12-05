@@ -1462,6 +1462,7 @@ export const DE = {
  "Вийти з акаунта?": "Vom Konto abmelden?",
  "Дані на цьому пристрої буде видалено: задачі, нотатки, документи, картки й налаштування. Якщо їх ще немає на сервері, спершу збережіть копію.": "Die Daten auf diesem Gerät werden gelöscht: Aufgaben, Notizen, Dokumente, Karten und Einstellungen. Wenn sie noch nicht auf dem Server sind, speichere zuerst eine Sicherung.",
  "Вийти й видалити дані": "Abmelden und Daten löschen",
+ "Дані на цьому пристрої залишаться.": "Die Daten auf diesem Gerät bleiben erhalten.",
  "Виходжу…": "Wird abgemeldet…",
  "Видалити акаунт": "Konto löschen",
  "Скоро: видалення акаунта й усіх даних на сервері.": "Bald verfügbar: Konto und alle Daten auf dem Server löschen.",

@@ -6,7 +6,7 @@ import { createClient } from '@supabase/supabase-js';
 import {
   AUTH_KEY, CODE_LEN, authConfig, clientOptions, parseStored, gateState, gateAfterEvent,
   otpInit, otpReducer, validEmail, normEmail, cleanCode, resendLeft, classifyAuthError,
-  sendCode, verifyCode, keysToWipe, dbsToWipe,
+  sendCode, verifyCode, keysToWipe, dbsToWipe, signOutKeys, WIPE_ON_SIGNOUT,
 } from '../app/auth-core.js';
 
 let n = 0;
@@ -164,13 +164,21 @@ test('verifyCode: type email, код без пробілів; відповідь
 });
 
 // ---------- очищення пристрою ----------
-test('вихід: видаляються дані застосунку, технічні прапорці лишаються, чужі ключі не чіпаємо', () => {
+test('повна очистка (вимкнена до етапу 4): дані застосунку, технічні прапорці лишаються, чужі ключі не чіпаємо', () => {
   const keys = ['helper-next', 'helper-next:abcdef0123456789', 'helper-docs', 'helper-doc-tombs:ab', 'helper-ics', 'helper-sync', 'helper-accounts', 'helper-acc', 'helper-pass', 'helper-tabs', 'helper-zm:123', 'helper-backup', AUTH_KEY,
     'helper-sw', 'helper-sw-warm', 'helper-auth-lang', 'other-app', 'sb-xyz-auth-token'];
   const w = keysToWipe(keys);
   assert.ok(w.includes(AUTH_KEY)); assert.ok(w.includes('helper-next:abcdef0123456789')); assert.ok(w.includes('helper-pass'));
   for (const k of ['helper-sw', 'helper-sw-warm', 'helper-auth-lang', 'other-app', 'sb-xyz-auth-token']) assert.ok(!w.includes(k), k);
   assert.deepEqual(dbsToWipe(['helper-docs', 'helper-docs:abc', 'other']), ['helper-docs', 'helper-docs:abc']);
+});
+
+test('вихід до етапу 4 (рішення CTO): прибирається лише сесія, дані лишаються', () => {
+  assert.equal(WIPE_ON_SIGNOUT, false);
+  const keys = ['helper-next', 'helper-next:ab', 'helper-docs', 'helper-ics', 'helper-pass', AUTH_KEY, 'helper-auth-lang', 'other-app'];
+  assert.deepEqual(signOutKeys(keys), [AUTH_KEY]);
+  assert.deepEqual(signOutKeys(['helper-next']), [], 'без сесії нічого не видаляємо');
+  assert.deepEqual(signOutKeys(keys, true), keysToWipe(keys), 'повна очистка (етап 4) — за прапорцем');
 });
 
 // ---------- справжній supabase-js, fetch підмінено ----------

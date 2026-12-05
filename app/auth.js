@@ -3,7 +3,7 @@
 import { useState, useEffect, useReducer, useRef, useCallback, createContext, useContext } from 'react';
 import { t as tr, tf, setLang } from './i18n';
 import { authEnabled, getSupa, readStored } from './supa';
-import { gateState, gateAfterEvent, otpReducer, otpInit, classifyAuthError, sendCode, verifyCode, resendLeft, cleanCode, validEmail, CODE_LEN, keysToWipe, dbsToWipe } from './auth-core';
+import { gateState, gateAfterEvent, otpReducer, otpInit, classifyAuthError, sendCode, verifyCode, resendLeft, cleanCode, validEmail, CODE_LEN, signOutKeys, dbsToWipe, WIPE_ON_SIGNOUT } from './auth-core';
 import { closeDb } from './store';
 
 const LANG_KEY = 'helper-auth-lang';
@@ -45,10 +45,13 @@ function applyPrefs(p) {
   const r = document.documentElement; r.lang = p.lang === 'de' ? 'de' : 'uk'; r.dataset.theme = p.theme;
 }
 
-// Очищення пристрою після виходу (ADR-0001 п. 5): ключі localStorage застосунку і бази IndexedDB з документами.
-async function wipeDevice() {
+// Прибирання після виходу. wipe = false (до етапу 4, WIPE_ON_SIGNOUT): лише ключ сесії helper-auth, дані лишаються.
+// wipe = true — повна очистка за ADR-0001 п. 5: ключі localStorage застосунку і бази IndexedDB з документами.
+// TODO(етап 4): вмикати повну очистку після синхронізації.
+async function clearAfterSignOut(wipe = WIPE_ON_SIGNOUT) {
+  try { signOutKeys(Object.keys(localStorage), wipe).forEach(k => localStorage.removeItem(k)); } catch (e) {}
+  if (!wipe) return;
   try { await closeDb(); } catch (e) {}
-  try { keysToWipe(Object.keys(localStorage)).forEach(k => localStorage.removeItem(k)); } catch (e) {}
   let names = [];
   try { if (indexedDB.databases) names = (await indexedDB.databases()).map(d => d.name); } catch (e) {}
   if (!names.length) names = ['helper-docs'];
@@ -112,9 +115,9 @@ function Gate({ children }) {
     const sb = await getSupa().catch(() => null);
     // scope 'local': лише цей пристрій. supabase-js видаляє локальну сесію ще до запиту, тож без мережі вихід теж працює.
     // Але signOut чекає на замок сесії: якщо саме йде невдале оновлення токена (немає мережі, повтори з паузою),
-    // він може чекати довго — тому не більше 3 с, далі сесію прибирає wipeDevice (ключ helper-auth).
+    // він може чекати довго — тому не більше 3 с, далі сесію прибирає clearAfterSignOut (ключ helper-auth).
     if (sb) { try { await Promise.race([sb.auth.signOut({ scope: 'local' }), new Promise(r => setTimeout(r, 3000))]); } catch (e) {} }
-    await wipeDevice();
+    await clearAfterSignOut();
     window.location.reload();
   }, []);
 
@@ -231,10 +234,12 @@ export function AccountCard({ onBackup, backupBusy }) {
     <p className="accc-me"><span className="hint">{tr("Ви увійшли як")}</span><b className="accc-mail">{email || '—'}</b></p>
     {!ask ? <button ref={btnRef} className="btn2" onClick={() => setAsk(true)}>{tr("Вийти")}</button>
       : <div className="ics-off" role="group" aria-labelledby="accc-q">
-        <p id="accc-q"><b>{tr("Вийти з акаунта?")}</b> {tr("Дані на цьому пристрої буде видалено: задачі, нотатки, документи, картки й налаштування. Якщо їх ще немає на сервері, спершу збережіть копію.")}</p>
+        {WIPE_ON_SIGNOUT
+          ? <p id="accc-q"><b>{tr("Вийти з акаунта?")}</b> {tr("Дані на цьому пристрої буде видалено: задачі, нотатки, документи, картки й налаштування. Якщо їх ще немає на сервері, спершу збережіть копію.")}</p>
+          : <p id="accc-q"><b>{tr("Вийти з акаунта?")}</b> {tr("Дані на цьому пристрої залишаться.")}</p>}
         <div className="row accc-r">
-          <button className="btn2" onClick={onBackup} disabled={busy || backupBusy}>{backupBusy ? tr("Зберігаю…") : tr("Зберегти копію")}</button>
-          <button className="btn2 wn" disabled={busy} onClick={async () => { setBusy(true); await signOut(); }}>{busy ? tr("Виходжу…") : tr("Вийти й видалити дані")}</button>
+          {WIPE_ON_SIGNOUT && <button className="btn2" onClick={onBackup} disabled={busy || backupBusy}>{backupBusy ? tr("Зберігаю…") : tr("Зберегти копію")}</button>}
+          <button className="btn2 wn" disabled={busy} onClick={async () => { setBusy(true); await signOut(); }}>{busy ? tr("Виходжу…") : WIPE_ON_SIGNOUT ? tr("Вийти й видалити дані") : tr("Вийти")}</button>
           <button className="btn2" autoFocus disabled={busy} onClick={() => { setAsk(false); setTimeout(() => btnRef.current && btnRef.current.focus(), 0); }}>{tr("Скасувати")}</button>
         </div></div>}
     {/* TODO(етап 4): «Видалити акаунт» → повторний вхід кодом → DELETE /api/account (ADR-0001 п. 6, Tech Spec §7.4). */}
