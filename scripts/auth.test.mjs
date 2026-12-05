@@ -312,7 +312,7 @@ test('R-2: власник даних — записується при перш�
   assert.deepEqual(ownerOnSignIn('', 'u1', true), { write: true, warn: false });
   assert.deepEqual(ownerOnSignIn('u1', 'u1', true), { write: false, warn: false });
   assert.deepEqual(ownerOnSignIn('u1', 'u2', true), { write: false, warn: true });
-  assert.deepEqual(ownerOnSignIn('u1', 'u2', false), { write: true, warn: false });
+  assert.deepEqual(ownerOnSignIn('u1', 'u2', false), { write: false, warn: true }); // R2-2
   assert.deepEqual(ownerOnSignIn('u1', '', true), { write: false, warn: false });
   assert.equal(OWNER_KEY, 'helper-auth-owner');
 });

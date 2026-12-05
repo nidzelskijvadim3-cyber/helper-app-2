@@ -1833,7 +1833,10 @@ function Editor({ doc, onSave, onClose, onAsk, aiCall, aiOn, onAiClose, startPag
     }, 'image/png');
   };
   // leave — зберегти документ (з мініатюрою) перед виходом або перемиканням вкладки; close — вийти в Матеріали (вкладки лишаються)
-  const leave = async () => { const nd = commitText() || d; try { const t = await makeThumb(nd); await flush({ thumb: t }, nd); } catch (e) {} };
+  // gone: документ уже збережено через leave() (з новою мініатюрою) — cleanup при розмонтуванні не має писати вдруге
+  // (інакше він записав би {...d} зі старою мініатюрою і відкотив превʼю в Матеріалах; рев'ю етапу 3, R2-1).
+  const gone = useRef(false);
+  const leave = async () => { gone.current = true; const nd = commitText() || d; try { const t = await makeThumb(nd); await flush({ thumb: t }, nd); } catch (e) {} };
   const close = async () => { await leave(); onClose(); };
   if (apiRef) apiRef.current = { leave };
   // Редактор зникає без «Закрити» (вихід з акаунта ззовні: SIGNED_OUT ворота знімають увесь застосунок, етап 3, R-5):
@@ -1841,6 +1844,7 @@ function Editor({ doc, onSave, onClose, onAsk, aiCall, aiOn, onAiClose, startPag
   // Layout-cleanup: виконується до від'єднання DOM-refs (поле тексту ще на місці). Якщо змін немає — нічого не пишемо.
   const unmountSave = useRef(null);
   unmountSave.current = () => {
+    if (gone.current) return;
     const nd = commitText() || d, sp = saved.current;
     if (nd.pages.length === sp.length && nd.pages.every((p, i) => p === sp[i])) return;
     flush(undefined, nd).catch(() => {});

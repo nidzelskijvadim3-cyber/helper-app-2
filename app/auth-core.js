@@ -30,7 +30,8 @@ export const clientOptions = (storage, fetchImpl) => ({
 // fetch для Auth (R-1, ADR-0009 п. 2). supabase-js видаляє сесію на будь-яку «не мережеву» відповідь на оновлення токена,
 // зокрема на 511 від captive portal (гостьовий Wi-Fi) або HTML-сторінку проксі. Справжня відповідь GoTrue — завжди JSON
 // (крім 204 на /logout), тож відповідь /auth/v1/* зі статусом 511 або без JSON перетворюємо на мережеву помилку (TypeError):
-// supabase-js тоді лишає сесію і повторить пізніше. Інші запити (PostgREST, Storage на етапі 4) не чіпаємо.
+// supabase-js тоді лишає сесію і повторить пізніше. JSON без Content-Type теж вважається мережевою помилкою:
+// для GoTrue такого не буває, а помилитися в бік «не виходити» безпечніше (N2-1). Інші запити (PostgREST, Storage на етапі 4) не чіпаємо.
 export function makeAuthFetch(f) {
   return async (url, opts) => {
     const r = await f(url, opts);
@@ -84,7 +85,10 @@ export function ownerOnSignIn(prev, userId, hasData) {
   if (!userId) return { write: false, warn: false };
   if (!prev) return { write: true, warn: false };
   if (prev === userId) return { write: false, warn: false };
-  return hasData ? { write: false, warn: true } : { write: true, warn: false };
+  // R2-2: власника не перезаписуємо ніколи — `hasData` не бачить документів IndexedDB, тож зміну власника
+  // лише позначаємо попередженням і вирішуємо на етапі 4, до будь-якого перенесення даних.
+  void hasData;
+  return { write: false, warn: true };
 }
 
 // ---------- Форма входу ----------
