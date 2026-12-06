@@ -210,7 +210,8 @@ async function callAIx(body, signal, onRaw) {
     try { text = await readTextStream(r, onRaw); }
     catch (e) { if (e && e.name === 'AbortError') throw e; const err = new Error(tr("Зв’язок перервався. Спробуйте ще раз.")); err.code = 0; err.detail = String(e && e.message || e); throw err; }
     if (!text.trim()) { const err = new Error(tr("Порожня відповідь")); err.code = 0; throw err; }
-    return { text, ai: r.headers.get('x-ai') || 'claude', fb: false };
+    const ai = r.headers.get('x-ai') || 'claude';
+    return { text, ai, fb: ai !== 'claude' };
   }
   const d = await r.json().catch(() => ({}));
   if (r.status === 401) { const err = new Error(tr("Потрібен пароль доступу до ШІ. Його вводять у Налаштуваннях.")); err.code = 401; throw err; }
