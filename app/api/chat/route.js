@@ -143,20 +143,75 @@ async function deepseek(system, appMessages) {
   } finally { to.done(); }
 }
 
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/';
+const geminiModel = () => process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+const geminiBody = (system, appMessages) => JSON.stringify({
+  systemInstruction: { parts: [{ text: system }] },
+  contents: appMessages.map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.text }].concat(...(m.images || []).map((u, i) => (labelOf(m, i) ? [{ text: labelOf(m, i) + ':' }] : []).concat([{ inlineData: { mimeType: (String(u).match(/^data:([^;]+)/) || [])[1] || 'image/jpeg', data: String(u).split(',')[1] } }]))) })),
+  generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8192 }
+});
+const geminiText = d => ((d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || []).map(p => p.text || '').join('');
+
+// Потоковий Gemini (streamGenerateContent, SSE): ті самі межі часу, що й у claudeStream.
+// Помилка (зокрема ліміт безкоштовного рівня, 429) до першого тексту → кидаємо, маршрут переходить до запасного ШІ.
+async function geminiStream(system, appMessages, reqSignal) {
+  const ac = new AbortController();
+  const abort = () => ac.abort();
+  if (reqSignal) { if (reqSignal.aborted) abort(); else reqSignal.addEventListener('abort', abort, { once: true }); }
+  const firstT = setTimeout(abort, FIRST_MS), totalT = setTimeout(abort, TOTAL_MS);
+  const done_ = () => { clearTimeout(firstT); clearTimeout(totalT); if (reqSignal) reqSignal.removeEventListener('abort', abort); };
+  let reader, buf = '';
+  const dec = new TextDecoder();
+  // наступний шматок тексту з SSE ('' — подія без тексту, null — кінець потоку)
+  const next = async () => {
+    for (;;) {
+      const nl = buf.indexOf('\n');
+      if (nl >= 0) {
+        const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+        if (!line.startsWith('data:')) continue;
+        let d; try { d = JSON.parse(line.slice(5)); } catch (e) { continue; }
+        if (d.error) throw new Error(d.error.message || 'помилка Gemini');
+        return geminiText(d);
+      }
+      const { value, done } = await reader.read();
+      if (done) { buf += dec.decode(); if (!buf.trim()) return null; buf += '\n'; continue; }
+      buf += dec.decode(value, { stream: true });
+    }
+  };
+  let first = '';
+  try {
+    const r = await fetch(GEMINI_URL + geminiModel() + ':streamGenerateContent?alt=sse', { method: 'POST', signal: ac.signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY }, body: geminiBody(system, appMessages) });
+    if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error((d.error && d.error.message) || ('HTTP ' + r.status)); }
+    reader = r.body.getReader();
+    for (;;) { const t = await next(); if (t === null) break; if (t) { first = t; break; } }
+  } catch (e) { done_(); throw e.name === 'AbortError' ? new Error('немає відповіді за ' + FIRST_MS / 1000 + ' с') : e; }
+  clearTimeout(firstT);
+  if (!first) { done_(); throw new Error('порожня відповідь'); }
+  const enc = new TextEncoder();
+  return new ReadableStream({
+    async start(ctrl) {
+      ctrl.enqueue(enc.encode(first));
+      try {
+        for (;;) { const t = await next(); if (t === null) break; if (t) ctrl.enqueue(enc.encode(t)); }
+        ctrl.close();
+      } catch (e) {
+        if (e.name === 'AbortError') { try { ctrl.close(); } catch (er) {} return; }
+        console.error('Gemini stream error:', e); try { ctrl.error(e); } catch (er) {}
+      } finally { done_(); }
+    },
+    cancel() { abort(); },
+  });
+}
+
 async function gemini(system, appMessages) {
   const key = process.env.GEMINI_API_KEY;
-  const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
   const to = withTimeout(25000);
   try {
-    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
+    const r = await fetch(GEMINI_URL + geminiModel() + ':generateContent', {
       method: 'POST',
       signal: to.signal,
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: appMessages.map(m => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.text }].concat(...(m.images || []).map((u, i) => (labelOf(m, i) ? [{ text: labelOf(m, i) + ':' }] : []).concat([{ inlineData: { mimeType: (String(u).match(/^data:([^;]+)/) || [])[1] || 'image/jpeg', data: String(u).split(',')[1] } }]))) })),
-        generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8192 }
-      })
+      body: geminiBody(system, appMessages)
     });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) return { ok: false, err: (d.error && d.error.message) || ('HTTP ' + r.status) };
@@ -347,6 +402,12 @@ export async function POST(req) {
         return new Response(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-AI': 'claude' } });
       }
     } catch (e) { console.error('Claude API error:', e); errs.push('claude: ' + (e instanceof Anthropic.APIError || e instanceof Anthropic.APIConnectionError ? errorText(e) : e.message)); }
+    order.shift();
+  } else if (wantStream && order[0] === 'gemini') {
+    try {
+      const body = await geminiStream(system, messages, req.signal);
+      return new Response(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-AI': 'gemini' } });
+    } catch (e) { console.error('Gemini API error:', e.message); errs.push('gemini: ' + e.message); }
     order.shift();
   }
   for (const name of order) {

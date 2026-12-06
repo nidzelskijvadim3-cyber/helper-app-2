@@ -68,5 +68,41 @@ await ok('Claude недоступний → 502 з людським тексто
   assert.ok(d.error && d.detail.includes('claude'));
 });
 
+// ---------- Gemini (потік) і перехід на DeepSeek. Мережу Google/DeepSeek підміняємо, ключі фіктивні. ----------
+const realFetch = globalThis.fetch;
+let gem = 'ok', gemUrl = '';
+globalThis.fetch = async (url, opts) => {
+  const u = String(url);
+  if (u.includes('generativelanguage.googleapis.com')) {
+    gemUrl = u;
+    if (gem === 'quota') return new Response(JSON.stringify({ error: { code: 429, message: 'Resource has been exhausted (e.g. check quota).' } }), { status: 429, headers: { 'content-type': 'application/json' } });
+    const enc = new TextEncoder();
+    const ev = t => 'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: t }], role: 'model' } }] }) + '\r\n\r\n';
+    return new Response(new ReadableStream({ start(c) { c.enqueue(enc.encode(ev('{"reply":"Gem') + ev('ini!"}').slice(0, 20))); c.enqueue(enc.encode(ev('ini!"}').slice(20))); c.close(); } }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  }
+  if (u.includes('api.deepseek.com')) return new Response(JSON.stringify({ choices: [{ message: { content: '{"reply":"DS"}' } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  return realFetch(url, opts);
+};
+process.env.AI_ORDER = 'gemini,deepseek';
+process.env.GEMINI_API_KEY = 'test-only-not-a-key';
+process.env.DEEPSEEK_API_KEY = 'test-only-not-a-key';
+
+await ok('Gemini: потік через streamGenerateContent?alt=sse, події склеюються навіть розрізані посередині', async () => {
+  const r = await call({ mode: 'chat', stream: true, ctx, messages: [{ role: 'user', text: 'Привіт' }] });
+  assert.match(r.headers.get('content-type'), /^text\/plain/);
+  assert.equal(r.headers.get('x-ai'), 'gemini');
+  assert.equal(await r.text(), '{"reply":"Gemini!"}');
+  assert.match(gemUrl, /:streamGenerateContent\?alt=sse$/);
+});
+
+await ok('Gemini: ліміт безкоштовного рівня (429) → відповідає DeepSeek', async () => {
+  gem = 'quota';
+  const r = await call({ mode: 'chat', stream: true, ctx, messages: [{ role: 'user', text: 'Привіт' }] });
+  const d = await r.json();
+  assert.equal(d.ai, 'deepseek');
+  assert.equal(d.text, '{"reply":"DS"}');
+});
+globalThis.fetch = realFetch;
+
 server.close();
 console.log('\n' + n + ' тестів пройдено');
