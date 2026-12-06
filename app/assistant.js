@@ -2,7 +2,7 @@
 // Помічник (стиль C): розмови з історією, стартові дії з даних, картка-превʼю дій, режим «Репетитор» (mode 'learn'),
 // контекст (матеріал / набір / фото), посилання [с. N], голосовий ввід. Дії застосовує page.js (applyActions) через apply().
 import { useState, useEffect, useRef } from 'react';
-import { t as tr, loc, getLang, plural } from './i18n';
+import { t as tr, tf, loc, getLang, plural } from './i18n';
 import { listDocs, getDocFull, docMaterial, materialOf, TEXT_PAGES, shrink, Layer } from './docs';
 import { noDateTasks } from './plan';
 import { partialReply } from './aistream';
@@ -27,7 +27,14 @@ const P = {
   copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" /></>,
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
   edit: <><path d="M4 20h4L19 9l-4-4L4 16z" /></>,
-  flag: <><path d="M5 21V4" /><path d="M5 4h11l-2 4 2 4H5" /></>
+  flag: <><path d="M5 21V4" /><path d="M5 4h11l-2 4 2 4H5" /></>,
+  chat: <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z" />,
+  cap: <><path d="M2 9l10-5 10 5-10 5z" /><path d="M6 11v5c3 2 9 2 12 0v-5M22 9v6" /></>,
+  alert: <><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5.5M12 16.5h.01" /></>,
+  retry: <><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></>,
+  wifioff: <path d="M2 8.8a15 15 0 0 1 4.2-2.6M10.7 5.1A15 15 0 0 1 22 8.8M5 12.6a10 10 0 0 1 5.2-2.7M16.8 11.1a10 10 0 0 1 2.2 1.5M8.5 16.3a5 5 0 0 1 7 0M12 20h.01M3 3l18 18" />,
+  down: <path d="M12 5v14M6 13l6 6 6-6" />,
+  arrow: <path d="M5 12h14M13 6l6 6-6 6" />
 };
 const I = ({ n, s = 20 }) => <svg viewBox="0 0 24 24" width={s} height={s} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{P[n]}</svg>;
 
@@ -77,7 +84,8 @@ const GORDER = ['plan', 'create', 'change', 'del'];
 // Розмітка відповіді: **жирний**, `код`, списки, посилання на сторінки [с. N]
 const REF_RE = /(\*\*[^*]+\*\*|`[^`]+`|\[(?:с|c|С|S|s)\.?\s*\d+(?:\s*[–-]\s*\d+)?\])/g;
 // експорт — для картки Помічника в редакторі (та сама розмітка, що в панелі)
-export function AText({ text, refDoc, onRef }) {
+// Рядки «- …» / «1. …» збираються у справжні <ul>/<ol>; caret — блимаюча каретка в кінці тексту, що друкується (aria-hidden)
+export function AText({ text, refDoc, onRef, caret }) {
   const inline = (str, k) => String(str).split(REF_RE).map((p, i) => {
     const key = k + '-' + i;
     const m = p.match(/^\[(?:с|c|С|S|s)\.?\s*(\d+)(?:\s*[–-]\s*(\d+))?\]$/);
@@ -89,11 +97,23 @@ export function AText({ text, refDoc, onRef }) {
     if (p.length > 2 && p.startsWith('`') && p.endsWith('`')) return <code key={key}>{p.slice(1, -1)}</code>;
     return p;
   });
-  return <>{String(text || '').split('\n').map((l, i) => {
+  const lines = String(text || '').split('\n');
+  let last = -1; for (let i = lines.length - 1; i >= 0; i--) if (lines[i].trim()) { last = i; break; }
+  const car = i => (caret && i === last ? <span className="a-caret" aria-hidden="true" /> : null);
+  const out = []; let list = null;
+  lines.forEach((l, i) => {
     const m = l.match(/^\s*([-•*]|\d+[.)])\s+(.*)$/);
-    if (m) return <div className="li" key={i}><span>{/\d/.test(m[1]) ? m[1] : '•'}</span><span>{inline(m[2], i)}</span></div>;
-    return l.trim() === '' ? <div className="gap" key={i} /> : <p key={i}>{inline(l, i)}</p>;
-  })}</>;
+    if (m) {
+      const ord = /\d/.test(m[1]);
+      if (!list || list.ord !== ord) { list = { ord, start: ord ? parseInt(m[1], 10) : 1, key: 'l' + i, items: [] }; out.push(list); }
+      list.items.push(<li key={i}>{inline(m[2], i)}{car(i)}</li>);
+      return;
+    }
+    list = null;
+    out.push(l.trim() === '' ? <div className="gap" key={i} /> : <p key={i}>{inline(l, i)}{car(i)}</p>);
+  });
+  if (caret && last < 0) out.push(<span className="a-caret" aria-hidden="true" key="caret" />);
+  return <>{out.map(o => (o && o.items ? (o.ord ? <ol key={o.key} start={o.start !== 1 ? o.start : undefined}>{o.items}</ol> : <ul key={o.key}>{o.items}</ul>) : o))}</>;
 }
 
 const SR = () => (typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null);
@@ -119,7 +139,9 @@ export default function Assistant(props) {
   const [hasSR, setHasSR] = useState(false);
   const [delAsk, setDelAsk] = useState(null);
   const [hq, setHq] = useState(''); // пошук в історії (панель і широка вкладка)
-  const taRef = useRef(null), endRef = useRef(null), abortRef = useRef(null), plusRef = useRef(null), menuRef = useRef(null), histBtn = useRef(null), histH = useRef(null), recRef = useRef(null), fileRef = useRef(null), lastPics = useRef([]), pickRet = useRef(null);
+  const [away, setAway] = useState(false); // користувач прокрутив розмову вгору — автоскрол вимкнено, видно кнопку «↓»
+  const bodyRef = useRef(null), stick = useRef(true);
+  const taRef = useRef(null), abortRef = useRef(null), plusRef = useRef(null), menuRef = useRef(null), histBtn = useRef(null), histH = useRef(null), recRef = useRef(null), sentAt = useRef(0), fileRef = useRef(null), lastPics = useRef([]), pickRet = useRef(null);
 
   const saved = chats.find(c => c.id === curId) || null;
   const cur = saved || { id: null, title: '', mode: draft.mode, ctx: draft.ctx, msgs: [] };
@@ -156,16 +178,17 @@ export default function Assistant(props) {
     else setTimeout(() => taRef.current && taRef.current.focus(), 50);
     clearPending();
   }, [pending]);
-  useEffect(() => { if (endRef.current && view === 'chat') endRef.current.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'end' }); }, [msgs.length, busyHere, curId, view]);
-  // потік: тримаємо низ відповіді в полі зору, поки вона друкується
-  useEffect(() => { if (streamTx && endRef.current && view === 'chat') endRef.current.scrollIntoView({ block: 'end' }); }, [streamTx]);
-  // поле: автозбільшення до 5 рядків
+  // прокрутка: автоскрол лише якщо користувач уже біля низу (інакше — кнопка «↓» над полем); власне надсилання й відкриття розмови — завжди вниз
+  const toEnd = smooth => { const el = bodyRef.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' }); };
+  const onBodyScroll = () => { const el = bodyRef.current; if (!el) return; const near = el.scrollHeight - el.scrollTop - el.clientHeight < 96; stick.current = near; setAway(!near); };
+  useEffect(() => { stick.current = true; setAway(false); const r = requestAnimationFrame(() => toEnd(false)); return () => cancelAnimationFrame(r); }, [curId, view]);
+  useEffect(() => { if (view === 'chat' && stick.current) toEnd(false); }, [msgs.length, busyHere, streamTx]);
+  // поле: автозбільшення до 180 px
   useEffect(() => {
     const el = taRef.current; if (!el) return;
     el.style.height = 'auto';
     if (!inp) { el.style.overflowY = 'hidden'; return; } // порожнє поле: висота за rows=1 (довгий плейсхолдер не розтягує)
-    const cs = getComputedStyle(el), lh = parseFloat(cs.lineHeight) || 22, pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-    const max = lh * 5 + pad;
+    const max = 180;
     el.style.height = Math.min(el.scrollHeight, max) + 'px'; el.style.overflowY = el.scrollHeight > max ? 'auto' : 'hidden';
   }, [inp, view]);
   // тост «Готово · Скасувати»: 10 с, таймер на паузі, поки тост під курсором або у фокусі
@@ -283,6 +306,8 @@ export default function Assistant(props) {
   function send(text, o = {}) {
     const t = String(text || '').trim();
     if (isBusy || (!t && !att.length) || !online) return;
+    if (rec) { try { recRef.current && recRef.current.stop(); } catch (e) {} }
+    sentAt.current = Date.now();
     const pics = [...att]; lastPics.current = pics;
     const mode = o.mode || cur.mode, ctx = o.ctx !== undefined ? o.ctx : cur.ctx;
     const um = { role: 'user', text: t || tr("Подивись на зображення."), pics: pics.length || undefined, ctx: ctx ? ctxLabel(ctx) : undefined, ts: Date.now() };
@@ -294,15 +319,17 @@ export default function Assistant(props) {
     } else {
       upChat(id, c => ({ ...c, mode, ctx, msgs: [...c.msgs, um], upd: Date.now() })); hist = [...msgs, um];
     }
-    setInp(''); setAtt([]); setView('chat');
+    setInp(''); setAtt([]); setView('chat'); stick.current = true; setAway(false);
     run(id, hist, mode, ctx, pics);
   }
   const stop = () => { if (abortRef.current) abortRef.current.abort(); };
+  // Кнопка «Надіслати» стає «Зупинити» на тому ж місці: подвійний тап не повинен одразу скасувати запит.
+  const sendOrStop = e => { if (busyHere) { if ((e && e.detail > 1) || Date.now() - sentAt.current < 400) return; stop(); } else send(inp); };
   const retry = () => {
     if (isBusy || !saved || !online) return;
     let ms = [...saved.msgs]; while (ms.length && (ms[ms.length - 1].err || ms[ms.length - 1].stopped)) ms.pop();
     if (!ms.length || ms[ms.length - 1].role !== 'user') return;
-    upChat(saved.id, c => ({ ...c, msgs: ms }));
+    upChat(saved.id, c => ({ ...c, msgs: ms })); stick.current = true;
     run(saved.id, ms, saved.mode, saved.ctx, lastPics.current || []);
   };
   const newChat = () => { stop(); setCurId(null); setDraft({ mode: 'chat', ctx: null }); setInp(''); setAtt([]); setView('chat'); setTimeout(() => taRef.current && taRef.current.focus(), 50); };
@@ -377,27 +404,51 @@ export default function Assistant(props) {
   const cancelPrev = mi => { setPrev(mi, p => ({ ...p, state: 'cancelled' })); setLive(tr("Скасовано")); };
   const undoToast = async () => { const t = toast; if (!t) return; await undo(); upChat(t.id, c => ({ ...c, msgs: c.msgs.map((m, i) => (i === t.mi && m.prev ? { ...m, prev: { ...m.prev, state: 'undone' } } : m)) })); setToast(null); setLive(tr("Зміни скасовано")); };
 
+  // підгрупи картки: План ділиться на задачі / події / іспити («Задачі · 2», «Подія · 1»), решта — як раніше
+  const SUB = t => (t === 'add_task' ? 'task' : t === 'add_event' ? 'event' : t === 'add_exam' ? 'exam' : GROUP(t));
+  const SORDER = ['task', 'event', 'exam', 'create', 'change', 'del'];
+  const cap1 = s => String(s).charAt(0).toUpperCase() + String(s).slice(1);
+  const subTitle = (s, acts) => {
+    const n = acts.length;
+    if (s === 'task') return cap1(plural(n, "задача", "задачі", "задач")) + ' · ' + n;
+    if (s === 'event') return cap1(plural(n, "подія", "події", "подій")) + ' · ' + n;
+    if (s === 'exam') return tr("Іспит") + ' · ' + n;
+    return groupTitle(s, acts);
+  };
   const prevCard = (m, mi) => {
     const p = m.prev, k = 'pv' + cur.id + '-' + mi;
-    if (p.state !== 'pending') return <div className={'a-pvdone' + (p.state === 'applied' && p.n ? ' ok' : '')}>
-      <I n={p.state === 'applied' && p.n ? 'check' : 'close'} s={16} />
-      <span>{p.state === 'applied' ? p.sum : p.state === 'undone' ? tr("Зміни скасовано") : tr("Скасовано")}</span></div>;
+    if (p.state !== 'pending') {
+      const ok = p.state === 'applied' && p.n;
+      // «Скасувати» в рядку — поки діє скасування останньої зміни (10 с, пауза під курсором / у фокусі)
+      const canUndo = ok && toast && toast.id === cur.id && toast.mi === mi;
+      const hold = v => setToast(t => t && { ...t, hold: v });
+      return <div className={'a-pvdone' + (ok ? ' ok' : '')} onMouseEnter={canUndo ? () => hold(true) : undefined} onMouseLeave={canUndo ? () => hold(false) : undefined} onFocus={canUndo ? () => hold(true) : undefined} onBlur={canUndo ? () => hold(false) : undefined}>
+        <I n={ok ? 'check' : 'close'} s={20} />
+        <span>{p.state === 'applied' ? p.sum : p.state === 'undone' ? tr("Зміни скасовано") : tr("Скасовано")}</span>
+        {canUndo && <button className="a-tb" onClick={undoToast}>{tr("@undo:Скасувати")}</button>}
+      </div>;
+    }
     const groups = GORDER.map(g => ({ g, rows: p.acts.map((a, i) => ({ a, i })).filter(x => GROUP(x.a.type) === g) })).filter(x => x.rows.length);
+    const subs = SORDER.map(s => ({ s, rows: p.acts.map((a, i) => ({ a, i })).filter(x => SUB(x.a.type) === s) })).filter(x => x.rows.length);
     const nSel = p.sel.filter(Boolean).length;
-    const one = groups.length === 1;
-    const head = one ? groupTitle(groups[0].g, groups[0].rows.map(x => x.a)) : tr("Пропозиція") + ' · ' + p.acts.length + ' ' + plural(p.acts.length, "дія", "дії", "дій");
+    const one = groups.length === 1, g0 = groups[0].g;
+    const head = !one ? tr("Пропозиція") + ' · ' + p.acts.length + ' ' + plural(p.acts.length, "дія", "дії", "дій") : g0 === 'plan' ? tr("Додати в План") : g0 === 'create' ? tr("Створити") : g0 === 'del' ? tr("Видалити") : tr("Змінити");
+    // «Додати (N)» — коли всі обрані дії лише додають; інакше «Застосувати (N)»
+    const adds = p.acts.every((a, i) => !p.sel[i] || GROUP(a.type) === 'plan' || GROUP(a.type) === 'create');
     return <section className="a-pv" aria-labelledby={k + '-h'}>
-      <div className="a-pvh"><I n={one && groups[0].g === 'plan' ? 'plan' : one && groups[0].g === 'create' ? 'plus' : 'edit'} s={18} /><h3 id={k + '-h'}>{head}</h3><span className="a-pvs">{tr("ще не збережено")}</span></div>
-      {groups.map(({ g, rows }) => <div key={g} role="group" aria-label={groupTitle(g, rows.map(x => x.a))}>
-        {!one && <div className={'a-pvg' + (g === 'del' ? ' del' : '')}>{groupTitle(g, rows.map(x => x.a))}</div>}
-        {rows.map(({ a, i }) => { const d = desc(a); return <label key={i} className={'a-pvr' + (g === 'del' ? ' del' : '')}>
-          <input type="checkbox" checked={!!p.sel[i]} onChange={() => setPrev(mi, q => ({ ...q, sel: q.sel.map((v, j) => (j === i ? !v : v)) }))} />
+      <div className="a-pvh"><span className="a-pvi" aria-hidden="true"><I n={one && g0 === 'plan' ? 'plan' : one && g0 === 'create' ? 'plus' : 'edit'} s={20} /></span>
+        <div><h3 id={k + '-h'}>{head}</h3><p>{tr("Оберіть, що зберегти")}</p></div></div>
+      {subs.map(({ s, rows }) => { const gt = subTitle(s, rows.map(x => x.a)); return <div key={s} role="group" aria-label={gt}>
+        <div className={'a-pvg' + (s === 'del' ? ' del' : '')} aria-hidden="true">{gt}</div>
+        {rows.map(({ a, i }) => { const d = desc(a); return <label key={i} className={'a-pvr' + (s === 'del' ? ' del' : '')}>
+          <input className="a-cbx" type="checkbox" checked={!!p.sel[i]} onChange={() => setPrev(mi, q => ({ ...q, sel: q.sel.map((v, j) => (j === i ? !v : v)) }))} />
           <span className="a-pvt"><span className="a-pvn">{d.t}</span>{d.m && <span className="a-pvm">{d.m}</span>}</span></label>; })}
-      </div>)}
+      </div>; })}
       {p.acts.some(a => a.type === 'delete_task') && <p className="a-pvnote">{tr("Видалення не позначене. Позначте, якщо справді хочете видалити.")}</p>}
-      <div className="a-pvb">
+      <div className="a-pvf">
+        <span className="a-pvc">{tf("Обрано {n} з {m}", { n: nSel, m: p.acts.length })}</span>
         <button className="btn2" onClick={() => cancelPrev(mi)}>{tr("Скасувати")}</button>
-        <button className="btn-a" disabled={!nSel} onClick={() => applyPrev(mi)}>{tr("Застосувати")} {nSel}</button>
+        <button className="btn-a" disabled={!nSel} onClick={() => applyPrev(mi)}>{tf(adds ? "Додати ({n})" : "Застосувати ({n})", { n: nSel })}</button>
       </div>
     </section>;
   };
@@ -443,10 +494,10 @@ export default function Assistant(props) {
 
   // ===== розмітка =====
   const H = side ? 'h2' : 'h1';
-  // перемикач режиму: у панелі — у рядку контексту, у широкій вкладці — у шапці чату (I12); на телефоні — над полем, як було
-  const modeSeg = (chatLbl, cls) => <div className={'a-seg' + (cls ? ' ' + cls : '')} role="group" aria-label={tr("Режим")}>
-    <button aria-pressed={!learn} onClick={() => setMode('chat')}>{chatLbl}</button>
-    <button aria-pressed={learn} onClick={() => setMode('learn')}>{tr("Репетитор")}</button>
+  // перемикач режиму — у панелі інструментів поля запиту (усі варіанти: телефон, панель, широка вкладка)
+  const modeSeg = <div className="a-seg" role="group" aria-label={tr("Режим")}>
+    <button type="button" aria-pressed={!learn} onClick={() => setMode('chat')}><I n="chat" s={16} />{tr("Чат")}</button>
+    <button type="button" className="learn" aria-pressed={learn} onClick={() => setMode('learn')}><I n="cap" s={16} />{tr("Репетитор")}</button>
   </div>;
   const header = side
     ? <header className="a-hd a-hd-p">
@@ -483,87 +534,125 @@ export default function Assistant(props) {
     <label className="vh" htmlFor={side ? 'a-hq-side' : 'a-hq'}>{tr("Пошук розмов")}</label>
     <input id={side ? 'a-hq-side' : 'a-hq'} type="search" value={hq} onChange={e => setHq(e.target.value)} placeholder={tr("Пошук розмов")} enterKeyHint="search" />
   </div>;
+  // групи історії за датою: сьогодні / вчора / цього тижня (з понеділка) / раніше
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const dY = new Date(d0); dY.setDate(dY.getDate() - 1);
+  const dW = new Date(d0); dW.setDate(dW.getDate() - (d0.getDay() + 6) % 7);
+  const bucket = ts => (ts >= d0.getTime() ? 0 : ts >= dY.getTime() ? 1 : ts >= dW.getTime() ? 2 : 3);
+  const BUCKET = ["Сьогодні", "Вчора", "Цього тижня", "Раніше"];
+  const hgroups = [];
+  for (const c of shown) { const b = bucket(c.upd), g = hgroups[hgroups.length - 1]; if (g && g.b === b) g.list.push(c); else hgroups.push({ b, list: [c] }); }
+  const HG = side || wide ? 'h3' : 'h2', hgId = side ? 'a-hgs-' : 'a-hg-';
+  const histItem = c => <li key={c.id} className={'a-hi' + (c.id === curId ? ' is-cur' : '')}>
+    {delAsk === c.id ? <div className="a-hdel" role="group" aria-label={tr("Підтвердження видалення")}>
+      <span>{tr("Видалити розмову")} «{c.title}»?</span>
+      <div className="a-hdb"><button className="btn2" autoFocus onClick={() => setDelAsk(null)}>{tr("Скасувати")}</button><button className="btn2 danger" onClick={() => delChat(c.id)}>{tr("Видалити")}</button></div>
+    </div> : <>
+      <button className="a-ho" onClick={() => openChat(c.id)} aria-current={c.id === curId ? 'true' : undefined}>
+        <span className="a-hn">{c.title}</span>
+        <span className="a-hm">{whenStr(c.upd)}{c.mode === 'learn' ? ' · ' + tr("Репетитор") : ''}{c.ctx ? ' · ' + ctxLabel(c.ctx) : ''}</span>
+      </button>
+      <button className="a-ib" onClick={() => setDelAsk(c.id)} aria-label={tr("Видалити розмову") + ': ' + c.title} title={tr("Видалити")}><I n="trash" /></button>
+    </>}
+  </li>;
   const historyView = <div className="a-hist">
     {!sorted.length ? <p className="a-empty">{tr("Розмов ще немає. Почніть нову — вона з’явиться тут.")}</p>
       : !shown.length ? <p className="a-empty">{tr("Нічого не знайдено")}</p>
-      : <ul className="a-hl" aria-label={tr("Розмови")}>{shown.map(c => <li key={c.id} className={'a-hi' + (c.id === curId ? ' is-cur' : '')}>
-        {delAsk === c.id ? <div className="a-hdel" role="group" aria-label={tr("Підтвердження видалення")}>
-          <span>{tr("Видалити розмову")} «{c.title}»?</span>
-          <div className="a-hdb"><button className="btn2" autoFocus onClick={() => setDelAsk(null)}>{tr("Скасувати")}</button><button className="btn2 danger" onClick={() => delChat(c.id)}>{tr("Видалити")}</button></div>
-        </div> : <>
-          <button className="a-ho" onClick={() => openChat(c.id)} aria-current={c.id === curId ? 'true' : undefined}>
-            <span className="a-hn">{c.title}</span>
-            <span className="a-hm">{whenStr(c.upd)}{c.mode === 'learn' ? ' · ' + tr("Репетитор") : ''}{c.ctx ? ' · ' + ctxLabel(c.ctx) : ''}</span>
-          </button>
-          <button className="a-ib" onClick={() => setDelAsk(c.id)} aria-label={tr("Видалити розмову") + ': ' + c.title} title={tr("Видалити")}><I n="trash" /></button>
-        </>}
-      </li>)}</ul>}
+      : hgroups.map(g => <div className="a-hgr" key={g.b}>
+        <HG className="a-hg" id={hgId + g.b}>{tr(BUCKET[g.b])}</HG>
+        <ul className="a-hl" aria-labelledby={hgId + g.b}>{g.list.map(histItem)}</ul>
+      </div>)}
     {sorted.length >= MAX_CHATS && <p className="a-hint">{tr("Зберігаються останні 50 розмов.")}</p>}
   </div>;
 
   const startView = <div className="a-start">
-    <span className="a-logo" aria-hidden="true"><I n="ai" s={22} /></span>
-    <h2 className="a-hello">{hello}<br />{tr("З чого почнемо?")}</h2>
-    <p className="a-sub">{tr("Підказки зібрані з вашого плану й навчання")}</p>
+    <div className="a-greet">
+      <span className="a-logo" aria-hidden="true"><I n="ai" s={26} /></span>
+      <h2 className="a-hello">{hello}<br /><span>{tr("З чого почнемо?")}</span></h2>
+      <p className="a-sub">{tr("Підказки зібрані з вашого плану й навчання")}</p>
+    </div>
     <div className="a-starts">{startList.map(s => <button key={s.k} className={'a-st' + (s.hot ? ' hot' : '')} onClick={s.go} disabled={!online && s.k !== 'rev' && s.k !== 'ask' && s.k !== 'topic'}>
-      <span className={'a-sti' + (s.tone ? ' t-' + s.tone : '')} aria-hidden="true"><I n={s.ic} s={18} /></span>
-      <span className="a-stt"><span className="a-stn">{s.t}</span><span className="a-sts">{s.s}</span></span></button>)}</div>
+      <span className={'a-sti' + (s.tone ? ' t-' + s.tone : '')} aria-hidden="true"><I n={s.ic} s={20} /></span>
+      <span className="a-stt"><span className="a-stn">{s.t}</span><span className="a-sts">{s.s}</span></span>
+      <span className="a-sta" aria-hidden="true"><I n="arrow" s={20} /></span></button>)}</div>
   </div>;
 
+  // відповідь Помічника: знак 32 + колонка тексту без бабла (на вузькому — знак у рядку імені)
+  const amHead = <div className="a-amn"><span className="a-sign" aria-hidden="true"><I n="ai" s={18} /></span><span>{tr("Помічник")}</span></div>;
+  const errTitle = tr("Не вдалося отримати відповідь");
   const lastModel = (() => { for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'model') return i; return -1; })();
   const chatView = <div className="a-msgs">
     {msgs.map((m, i) => m.role === 'user'
-      ? <div className="a-um" key={i}>{m.text}{(m.ctx || m.pics) && <span className="a-umc">{m.ctx && <><I n="doc" s={13} />{m.ctx}</>}{m.pics ? (m.ctx ? ' · ' : '') + tr("фото") + ': ' + m.pics : ''}</span>}</div>
-      : m.err || m.stopped
-        ? <div className={'a-am ' + (m.err ? 'a-err' : 'a-stop')} key={i}><p>{m.text}</p>{i === msgs.length - 1 && <button className="btn2 sm" onClick={retry} disabled={isBusy || !online}>{tr("Повторити")}</button>}</div>
-        : <div className="a-am" key={i}>
+      ? <div className="a-umw" key={i}>
+        {(m.ctx || m.pics) && <div className="a-umc">{m.ctx && <I n="doc" s={16} />}<span>{m.ctx || ''}{m.pics ? (m.ctx ? ' · ' : '') + tr("фото") + ': ' + m.pics : ''}</span></div>}
+        <div className="a-um">{m.text}</div>
+      </div>
+      : m.err
+        ? <div className="a-am a-err" key={i}>{amHead}
+          <div className="a-errc"><I n="alert" s={20} /><div>
+            <b>{errTitle}</b>
+            {String(m.text || '').trim().replace(/\.$/, '') !== errTitle && <p>{m.text}</p>}
+            {i === msgs.length - 1 && <button className="btn-a sm" onClick={retry} disabled={isBusy || !online}><I n="retry" s={18} />{tr("Повторити")}</button>}
+          </div></div>
+        </div>
+      : m.stopped
+        ? <div className="a-am a-stop" key={i}>{amHead}
+          <div className="a-stopr"><p>{m.text}</p>{i === msgs.length - 1 && <button className="btn2 sm" onClick={retry} disabled={isBusy || !online}><I n="retry" s={18} />{tr("Повторити")}</button>}</div>
+        </div>
+        : <div className="a-am" key={i}>{amHead}
           {m.text && <div className="a-at"><AText text={m.text} refDoc={m.ref && m.ref.k === 'doc' ? m.ref : null} onRef={n => onOpenRef(m.ref, n)} /></div>}
           {m.prev && prevCard(m, i)}
           {m.text && <div className="a-ma"><button className="a-tb" onClick={() => { try { navigator.clipboard.writeText(String(m.text).replace(/\[(?:с|c|С|S|s)\.?\s*(\d+(?:\s*[–-]\s*\d+)?)\]/g, '(' + tr("с.") + ' $1)')).then(() => setCopied(i), () => {}); } catch (e) {} }}>
-            <I n={copied === i ? 'check' : 'copy'} s={16} />{copied === i ? tr("Скопійовано") : tr("Скопіювати")}</button></div>}
-          {i === lastModel && m.text && m.ref && m.ref.k === 'note' && <div className="a-ma"><button className="a-tb" onClick={() => onOpenRef(m.ref)}><I n="doc" s={16} />{tr("Відкрити")} «{m.ref.title}»</button></div>}
+            <I n={copied === i ? 'check' : 'copy'} s={18} />{copied === i ? tr("Скопійовано") : tr("Скопіювати")}</button>
+            {i === lastModel && m.ref && m.ref.k === 'note' && <button className="a-tb" onClick={() => onOpenRef(m.ref)}><I n="doc" s={18} />{tr("Відкрити")} «{m.ref.title}»</button>}</div>}
         </div>)}
-    {busyHere && streamTx && <div className="a-am a-live"><div className="a-at"><AText text={streamTx} /></div></div>}
-    {busyHere && <div className="a-think">{!streamTx && <><span className="typing" aria-hidden="true"><i /><i /><i /></span><span>{tr("Думаю…")}</span></>}<button className="btn2 sm" onClick={stop}><I n="stop" s={16} />{tr("Зупинити")}</button></div>}
-    <div ref={endRef} />
+    {busyHere && streamTx && <div className="a-am a-live" aria-busy="true">{amHead}<div className="a-at"><AText text={streamTx} caret /></div></div>}
   </div>;
 
   const ctx = cur.ctx;
-  const ctxChip = ctx && <span className="a-chip a-cx"><I n={ctx.k === 'deck' ? 'cards' : ctx.k === 'folder' ? 'folder' : 'doc'} s={16} /><span className="a-chipt">{ctxLabel(ctx)}</span><button onClick={() => setCtx(null)} aria-label={tr("Прибрати контекст") + ' ' + ctxLabel(ctx)} title={tr("Прибрати")}>×</button></span>;
-  const chipIn = !side && ctx; // у панелі чип контексту — у власному рядку під шапкою
-  const composer = <section className="a-comp" aria-label={tr("Поле запиту")}>
-    {toast && toast.id === cur.id && <div className="a-toast" onMouseEnter={() => setToast(t => t && { ...t, hold: true })} onMouseLeave={() => setToast(t => t && { ...t, hold: false })} onFocus={() => setToast(t => t && { ...t, hold: true })} onBlur={() => setToast(t => t && { ...t, hold: false })}><I n="check" s={18} /><span>{tr("Готово")} · {toast.sum}</span><button className="a-tl" onClick={undoToast}>{tr("@undo:Скасувати")}</button></div>}
-    {(chipIn || att.length > 0) && <div className="a-chips">
-      {chipIn && <span className="a-chip"><I n={ctx.k === 'deck' ? 'cards' : ctx.k === 'folder' ? 'folder' : 'doc'} s={14} /><span className="a-chipt">{ctxLabel(ctx)}</span><button onClick={() => setCtx(null)} aria-label={tr("Прибрати контекст") + ' ' + ctxLabel(ctx)} title={tr("Прибрати")}>×</button></span>}
-      {att.map((u, i) => <span className="a-chip ph" key={i}><span className="a-thumb" style={{ backgroundImage: 'url(' + u + ')' }} aria-hidden="true" /><span className="a-chipt">{tr("Фото")} {i + 1}</span><button onClick={() => setAtt(att.filter((_, j) => j !== i))} aria-label={tr("Прибрати фото") + ' ' + (i + 1)} title={tr("Прибрати")}>×</button></span>)}
-    </div>}
-    {!side && !wide && <div className="a-mode">
-      {modeSeg(tr("Чат"))}
-      <span className="a-modec">{learn ? tr("Питає, а не відповідає") : tr("Репетитор") + ' — ' + tr("Питає, а не відповідає").toLowerCase()}</span>
-    </div>}
-    <div className={'a-box' + (!online ? ' off' : '')}>
-      <div className="a-plusw">
-        <button ref={plusRef} className="a-cb" onClick={() => setMenu(!menu)} aria-expanded={menu} aria-haspopup="true" aria-controls="a-menu" aria-label={tr("Додати контекст: матеріал, набір карток або фото")} title={tr("Додати контекст")} disabled={!online}><I n="plus" s={22} /></button>
-        {menu && <div className="a-menu" id="a-menu" ref={menuRef} role="group" aria-label={tr("Додати контекст")}>
-          <button onClick={() => openPick('mat')}><I n="doc" s={18} /><span>{tr("Матеріал")}<small>{tr("Нотатка, зошит, дошка, фото чи PDF з Матеріалів")}</small></span></button>
-          <button onClick={() => openPick('deck')} disabled={!decks.length}><I n="cards" s={18} /><span>{tr("Набір карток")}<small>{decks.length ? tr("Питання й відповіді набору") : tr("Карток ще немає")}</small></span></button>
-          <button onClick={() => { setMenu(false); fileRef.current && fileRef.current.click(); }} disabled={att.length >= 3}><I n="image" s={18} /><span>{tr("Фото з пристрою")}<small>{tr("До 3 зображень")}</small></span></button>
+  const ctxIc = c => (c.k === 'deck' ? 'cards' : c.k === 'folder' ? 'folder' : 'doc');
+  // поле запиту: плаваюче скло; зверху текст, знизу панель «+ · Чат/Репетитор · мікрофон · Надіслати/Зупинити»
+  const composer = <div className="a-dock">
+    {away && !menu && msgs.length > 0 && view === 'chat' && <button className="a-jump" onClick={() => { stick.current = true; setAway(false); toEnd(true); }} aria-label={tr("До нових повідомлень")} title={tr("До нових повідомлень")}><I n="down" s={20} /></button>}
+    <div className="a-dockin">
+      {!online && <div className="a-offb" id="a-off" role="status"><I n="wifioff" s={20} /><span>{tr("Немає інтернету. Помічник запрацює, щойно з’явиться зв’язок; історія розмов доступна.")}</span></div>}
+      <section className={'a-comp' + (learn ? ' learn' : '') + (!online ? ' off' : '')} aria-label={tr("Поле запиту")}>
+        {(ctx || att.length > 0) && <div className="a-chips">
+          {ctx && <span className="a-chip"><I n={ctxIc(ctx)} s={16} /><span className="a-chipt">{ctxLabel(ctx)}</span><button onClick={() => setCtx(null)} aria-label={tr("Прибрати контекст") + ' ' + ctxLabel(ctx)} title={tr("Прибрати")}><I n="close" s={16} /></button></span>}
+          {att.map((u, i) => <span className="a-chip ph" key={i}><span className="a-thumb" style={{ backgroundImage: 'url(' + u + ')' }} aria-hidden="true" /><span className="a-chipt">{tr("Фото")} {i + 1}</span><button onClick={() => setAtt(att.filter((_, j) => j !== i))} aria-label={tr("Прибрати фото") + ' ' + (i + 1)} title={tr("Прибрати")}><I n="close" s={16} /></button></span>)}
         </div>}
-        <input ref={fileRef} type="file" accept="image/*" multiple className="hidefile" tabIndex={-1} aria-hidden="true" onChange={e => { addPics(e.target.files); e.target.value = ''; }} />
-      </div>
-      <label className="vh" htmlFor={side ? 'a-in-side' : 'a-in'}>{tr("Запит до Помічника")}</label>
-      <textarea id={side ? 'a-in-side' : 'a-in'} ref={taRef} className="a-ta" rows={1} value={inp} disabled={!online}
-        placeholder={!online ? tr("Немає зв’язку") : learn ? tr("Що хочете зрозуміти?") : ctx ? tr("Запитайте про матеріал…") : saved ? tr("Уточніть або попросіть ще…") : tr("Запитайте або попросіть щось зробити…")}
-        aria-describedby={!online ? 'a-off' : undefined}
-        onChange={e => setInp(e.target.value)} onKeyDown={onKey} />
-      {hasSR && <button className={'a-cb' + (rec ? ' rec' : '')} onClick={voice} disabled={!online} aria-pressed={rec} aria-label={rec ? tr("Зупинити запис голосу") : tr("Голосовий ввід")} title={rec ? tr("Стоп") : tr("Голосовий ввід")}>
-        <I n={rec ? 'stop' : 'mic'} s={22} />{rec && <span className="a-recl">{tr("Стоп")}</span>}</button>}
-      <button className="a-send" onClick={() => send(inp)} disabled={isBusy || !online || (!inp.trim() && !att.length)} aria-label={tr("Надіслати")} title={tr("Надіслати")}><I n="send" s={20} /></button>
+        <label className="vh" htmlFor={side ? 'a-in-side' : 'a-in'}>{tr("Запит до Помічника")}</label>
+        <textarea id={side ? 'a-in-side' : 'a-in'} ref={taRef} className="a-ta" rows={1} value={inp} disabled={!online}
+          placeholder={!online ? tr("Немає зв’язку") : learn ? tr("Що хочете зрозуміти?") : ctx ? tr("Запитайте про матеріал…") : saved ? tr("Уточніть або попросіть ще…") : tr("Запитайте або попросіть щось зробити…")}
+          aria-describedby={!online ? 'a-off' : undefined}
+          onChange={e => setInp(e.target.value)} onKeyDown={onKey} />
+        <div className="a-bar">
+          <div className="a-plusw">
+            <button ref={plusRef} className="a-cb plus" onClick={() => setMenu(!menu)} aria-expanded={menu} aria-haspopup="true" aria-controls="a-menu" aria-label={tr("Додати контекст: матеріал, набір карток або фото")} title={tr("Додати контекст")} disabled={!online}><I n="plus" s={22} /></button>
+            {menu && <div className="a-menu" id="a-menu" ref={menuRef} role="group" aria-label={tr("Додати контекст")}>
+              <button onClick={() => openPick('mat')}><I n="doc" s={20} /><span>{tr("Матеріал")}<small>{tr("Нотатка, зошит, дошка, фото чи PDF з Матеріалів")}</small></span></button>
+              <button onClick={() => openPick('deck')} disabled={!decks.length}><I n="cards" s={20} /><span>{tr("Набір карток")}<small>{decks.length ? tr("Питання й відповіді набору") : tr("Карток ще немає")}</small></span></button>
+              <button onClick={() => { setMenu(false); fileRef.current && fileRef.current.click(); }} disabled={att.length >= 3}><I n="image" s={20} /><span>{tr("Фото з пристрою")}<small>{tr("До 3 зображень")}</small></span></button>
+            </div>}
+            <input ref={fileRef} type="file" accept="image/*" multiple className="hidefile" tabIndex={-1} aria-hidden="true" onChange={e => { addPics(e.target.files); e.target.value = ''; }} />
+          </div>
+          {modeSeg}
+          {learn && <span className="a-mhint">{tr("Питає, а не відповідає")}</span>}
+          <span className="a-sp" />
+          {busyHere && !streamTx && <span className="a-stat"><span className="a-dots" aria-hidden="true"><i /><i /><i /></span><span className="a-statl">{tr("Думаю…")}</span></span>}
+          {hasSR && (!busyHere || rec) && <button className={'a-cb' + (rec ? ' rec' : '')} onClick={voice} disabled={!online} aria-pressed={rec} aria-label={rec ? tr("Зупинити запис голосу") : tr("Голосовий ввід")} title={rec ? tr("Стоп") : tr("Голосовий ввід")}>
+            <I n={rec ? 'stop' : 'mic'} s={22} />{rec && <span className="a-recl">{tr("Стоп")}</span>}</button>}
+          {/* одна й та сама кнопка: «Надіслати» ↔ «Зупинити» — фокус лишається на місці */}
+          <button className={'a-send' + (busyHere ? ' stop' : '')} onClick={sendOrStop} disabled={busyHere ? false : isBusy || !online || (!inp.trim() && !att.length)}
+            aria-label={busyHere ? tr("Зупинити відповідь") : tr("Надіслати")} title={busyHere ? tr("Зупинити відповідь") : tr("Надіслати")}>
+            {busyHere ? <><span className="a-sq" aria-hidden="true" /><span className="a-stopl">{tr("Зупинити")}</span></> : <I n="send" s={20} />}</button>
+        </div>
+      </section>
+      {rec && <p className="a-st-l"><span className="a-dot" aria-hidden="true" />{tr("Слухаю… Говоріть, потім натисніть «Стоп».")}</p>}
+      {voiceErr && !rec && <p className="a-st-l err">{voiceErr}</p>}
+      {!side && <p className="a-disc">{tr("Помічник може помилятися — перевіряйте важливе.")}</p>}
     </div>
-    {rec && <p className="a-st-l"><span className="a-dot" aria-hidden="true" />{tr("Слухаю… Говоріть, потім натисніть «Стоп».")}</p>}
-    {voiceErr && !rec && <p className="a-st-l err">{voiceErr}</p>}
-    {!online && <p className="a-st-l" id="a-off">{tr("Немає інтернету. Помічник запрацює, щойно з’явиться зв’язок; історія розмов доступна.")}</p>}
-  </section>;
+  </div>;
 
   const pickSheet = pick && <Layer><div className="ov" onClick={closePick}><div className="sheet menu a-pick" role="dialog" aria-modal="true" aria-labelledby="a-pick-t" onClick={e => e.stopPropagation()}>
     <div className="shd"><h2 id="a-pick-t">{pick.step === 'deck' ? tr("Набір карток") : pick.step === 'pages' ? pick.m.title : tr("Матеріал")}</h2>
@@ -580,19 +669,22 @@ export default function Assistant(props) {
   </div></div></Layer>;
 
   const liveEl = <div className="vh" aria-live="polite" role="status">{live}</div>;
-  // вкладка на області l/xl: колонка історії 300 + чат у колонці ≤720 по центру (ipad-layout-spec 4.5, I12, I13)
+  // область розмови: прокрутка повідомлень (колонка ≤680 по центру) + плаваюче поле внизу; «вуаль» --chat-veil під текстом
+  const body = <div className={'a-body' + (msgs.length ? '' : ' is-start')} ref={bodyRef} onScroll={onBodyScroll}><div className="a-col">{msgs.length ? chatView : startView}</div></div>;
+  // вкладка на області l/xl: колонка історії + чат (design/ai-page-v2.html, кадр 1–2)
   if (wide && !side) return <div className="asst tab wide">
     <aside className="a-hcol" aria-label={tr("Розмови")}>
-      <div className="a-hch"><h2 className="a-hct2">{tr("Розмови")}</h2>
-        <button className="a-ib" onClick={newChat} aria-label={tr("Нова розмова")} title={tr("Нова розмова")}><I n="newc" /></button></div>
+      <div className="a-hch"><h2 className="a-hct2">{tr("Розмови")}</h2></div>
+      <button className="a-hnew" onClick={newChat}><I n="newc" />{tr("Нова розмова")}</button>
       {histSearch}
       <div className="a-hcl">{historyView}</div>
     </aside>
-    <div className="a-main">
-      <header className="a-hd a-whd"><h1 className="a-wt">{saved ? saved.title : tr("Помічник")}</h1>{modeSeg(tr("Чат"), 'sm')}</header>
+    <div className="a-main a-chat">
+      <header className="a-hd a-whd"><div className="a-wtt"><h1 className="a-wt">{saved ? saved.title : tr("Нова розмова")}</h1>
+        <p className="a-wts">{saved ? (saved.mode === 'learn' ? tr("Репетитор") : tr("Чат")) + ' · ' + whenStr(saved.upd) : tr("Помічник")}</p></div></header>
       {liveEl}
-      <div className={'a-body' + (msgs.length ? '' : ' is-start')}><div className="a-col">{msgs.length ? chatView : startView}</div></div>
-      <div className="a-col">{composer}</div>
+      {body}
+      {composer}
     </div>
     {pickSheet}
   </div>;
@@ -600,9 +692,7 @@ export default function Assistant(props) {
   return <div className={'asst ' + (side ? 'side' : 'tab')}>
     {header}
     {liveEl}
-    {side && view === 'chat' && <div className="a-ctx">{ctxChip}{modeSeg(tr("Чат"), 'sm')}</div>}
-    <div className="a-body">{view === 'history' ? <>{histSearch}{historyView}</> : msgs.length ? chatView : startView}</div>
-    {view === 'chat' && composer}
+    {view === 'history' ? <div className="a-body">{histSearch}{historyView}</div> : <div className="a-chat">{body}{composer}</div>}
     {pickSheet}
   </div>;
 }
