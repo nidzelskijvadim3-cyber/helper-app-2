@@ -141,7 +141,7 @@ export default function Assistant(props) {
   const [hq, setHq] = useState(''); // пошук в історії (панель і широка вкладка)
   const [away, setAway] = useState(false); // користувач прокрутив розмову вгору — автоскрол вимкнено, видно кнопку «↓»
   const bodyRef = useRef(null), stick = useRef(true);
-  const taRef = useRef(null), abortRef = useRef(null), plusRef = useRef(null), menuRef = useRef(null), histBtn = useRef(null), histH = useRef(null), recRef = useRef(null), fileRef = useRef(null), lastPics = useRef([]), pickRet = useRef(null);
+  const taRef = useRef(null), abortRef = useRef(null), plusRef = useRef(null), menuRef = useRef(null), histBtn = useRef(null), histH = useRef(null), recRef = useRef(null), sentAt = useRef(0), fileRef = useRef(null), lastPics = useRef([]), pickRet = useRef(null);
 
   const saved = chats.find(c => c.id === curId) || null;
   const cur = saved || { id: null, title: '', mode: draft.mode, ctx: draft.ctx, msgs: [] };
@@ -306,6 +306,8 @@ export default function Assistant(props) {
   function send(text, o = {}) {
     const t = String(text || '').trim();
     if (isBusy || (!t && !att.length) || !online) return;
+    if (rec) { try { recRef.current && recRef.current.stop(); } catch (e) {} }
+    sentAt.current = Date.now();
     const pics = [...att]; lastPics.current = pics;
     const mode = o.mode || cur.mode, ctx = o.ctx !== undefined ? o.ctx : cur.ctx;
     const um = { role: 'user', text: t || tr("Подивись на зображення."), pics: pics.length || undefined, ctx: ctx ? ctxLabel(ctx) : undefined, ts: Date.now() };
@@ -321,6 +323,8 @@ export default function Assistant(props) {
     run(id, hist, mode, ctx, pics);
   }
   const stop = () => { if (abortRef.current) abortRef.current.abort(); };
+  // Кнопка «Надіслати» стає «Зупинити» на тому ж місці: подвійний тап не повинен одразу скасувати запит.
+  const sendOrStop = e => { if (busyHere) { if ((e && e.detail > 1) || Date.now() - sentAt.current < 400) return; stop(); } else send(inp); };
   const retry = () => {
     if (isBusy || !saved || !online) return;
     let ms = [...saved.msgs]; while (ms.length && (ms[ms.length - 1].err || ms[ms.length - 1].stopped)) ms.pop();
@@ -609,7 +613,7 @@ export default function Assistant(props) {
   const ctxIc = c => (c.k === 'deck' ? 'cards' : c.k === 'folder' ? 'folder' : 'doc');
   // поле запиту: плаваюче скло; зверху текст, знизу панель «+ · Чат/Репетитор · мікрофон · Надіслати/Зупинити»
   const composer = <div className="a-dock">
-    {away && msgs.length > 0 && view === 'chat' && <button className="a-jump" onClick={() => { stick.current = true; setAway(false); toEnd(true); }} aria-label={tr("До нових повідомлень")} title={tr("До нових повідомлень")}><I n="down" s={20} /></button>}
+    {away && !menu && msgs.length > 0 && view === 'chat' && <button className="a-jump" onClick={() => { stick.current = true; setAway(false); toEnd(true); }} aria-label={tr("До нових повідомлень")} title={tr("До нових повідомлень")}><I n="down" s={20} /></button>}
     <div className="a-dockin">
       {!online && <div className="a-offb" id="a-off" role="status"><I n="wifioff" s={20} /><span>{tr("Немає інтернету. Помічник запрацює, щойно з’явиться зв’язок; історія розмов доступна.")}</span></div>}
       <section className={'a-comp' + (learn ? ' learn' : '') + (!online ? ' off' : '')} aria-label={tr("Поле запиту")}>
@@ -636,10 +640,10 @@ export default function Assistant(props) {
           {learn && <span className="a-mhint">{tr("Питає, а не відповідає")}</span>}
           <span className="a-sp" />
           {busyHere && !streamTx && <span className="a-stat"><span className="a-dots" aria-hidden="true"><i /><i /><i /></span><span className="a-statl">{tr("Думаю…")}</span></span>}
-          {hasSR && !busyHere && <button className={'a-cb' + (rec ? ' rec' : '')} onClick={voice} disabled={!online} aria-pressed={rec} aria-label={rec ? tr("Зупинити запис голосу") : tr("Голосовий ввід")} title={rec ? tr("Стоп") : tr("Голосовий ввід")}>
+          {hasSR && (!busyHere || rec) && <button className={'a-cb' + (rec ? ' rec' : '')} onClick={voice} disabled={!online} aria-pressed={rec} aria-label={rec ? tr("Зупинити запис голосу") : tr("Голосовий ввід")} title={rec ? tr("Стоп") : tr("Голосовий ввід")}>
             <I n={rec ? 'stop' : 'mic'} s={22} />{rec && <span className="a-recl">{tr("Стоп")}</span>}</button>}
           {/* одна й та сама кнопка: «Надіслати» ↔ «Зупинити» — фокус лишається на місці */}
-          <button className={'a-send' + (busyHere ? ' stop' : '')} onClick={busyHere ? stop : () => send(inp)} disabled={busyHere ? false : isBusy || !online || (!inp.trim() && !att.length)}
+          <button className={'a-send' + (busyHere ? ' stop' : '')} onClick={sendOrStop} disabled={busyHere ? false : isBusy || !online || (!inp.trim() && !att.length)}
             aria-label={busyHere ? tr("Зупинити відповідь") : tr("Надіслати")} title={busyHere ? tr("Зупинити відповідь") : tr("Надіслати")}>
             {busyHere ? <><span className="a-sq" aria-hidden="true" /><span className="a-stopl">{tr("Зупинити")}</span></> : <I n="send" s={20} />}</button>
         </div>

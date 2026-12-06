@@ -870,7 +870,7 @@ button.flip{width:100%;font:inherit;color:var(--tx);cursor:pointer;flex:1;max-he
 .a-chat>.a-body{padding:var(--s-6) var(--s-6) var(--s-8)}
 .asst.tab:not(.wide) .a-chat{background:var(--chat-veil);border:var(--line) solid var(--glass-bd);border-radius:var(--r-card);box-shadow:var(--shadow-card)}
 .asst.tab:not(.wide) .a-chat>.a-body{border-radius:var(--r-card) var(--r-card) 0 0}
-.asst.tab:not(.wide)>.a-body{margin:0 -4px;padding:0 4px}
+.asst.tab>.a-body{margin:0 -4px;padding:0 4px}
 .asst.tab:not(.wide) .a-dock{border-radius:0 0 var(--r-card) var(--r-card)}
 .a-col{width:100%;max-width:var(--chat-w);margin:0 auto}
 
@@ -957,9 +957,8 @@ button.flip{width:100%;font:inherit;color:var(--tx);cursor:pointer;flex:1;max-he
 .a-pvr.del .a-pvn{color:var(--wn)}
 .a-pvm{font-size:13px;color:var(--tx2)}
 .a-pv .a-cbx{appearance:none;-webkit-appearance:none;flex:none;width:24px;height:24px;margin:0;border:2px solid var(--tx2);border-radius:7px;background:transparent;display:grid;place-content:center;cursor:pointer}
-.a-pv .a-cbx::after{content:"";width:12px;height:7px;border:2.5px solid var(--on-accent);border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px);opacity:0}
+.a-pv .a-cbx::before{background:var(--on-accent)}
 .a-pv .a-cbx:checked{background:var(--accent);border-color:var(--accent)}
-.a-pv .a-cbx:checked::after{opacity:1}
 .a-pv .a-pvr.del .a-cbx:checked{background:var(--wn);border-color:var(--wn)}
 .a-pvnote{margin:0;padding:var(--s-2) var(--s-4) 0;font-size:13px;color:var(--tx2)}
 .a-pvf{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-2);margin-top:var(--s-2);padding:var(--s-3) var(--s-4) var(--s-4);border-top:var(--line) solid var(--bd2)}
@@ -977,7 +976,7 @@ button.flip{width:100%;font:inherit;color:var(--tx);cursor:pointer;flex:1;max-he
 .a-dock{position:relative;z-index:2;flex:none;margin-top:calc(-1 * var(--s-6));padding:var(--s-6) var(--s-6) var(--s-3);background:linear-gradient(to bottom,transparent,var(--chat-veil) var(--s-6))}
 .a-dockin{display:flex;flex-direction:column;gap:var(--s-2);max-width:var(--chat-w);margin:0 auto}
 .a-jump{position:absolute;left:50%;top:-20px;z-index:3;width:44px;height:44px;padding:0;margin-left:-22px;border:var(--line) solid var(--bd);border-radius:50%;background:var(--panel);color:var(--tx);box-shadow:var(--shadow-card);display:flex;align-items:center;justify-content:center;cursor:pointer}
-.a-comp{position:relative;display:flex;flex-direction:column;gap:4px;padding:8px;border:var(--line) solid var(--composer-bd);border-radius:var(--r-composer);background:var(--composer-bg);box-shadow:var(--shadow-float);-webkit-backdrop-filter:var(--blur-float);backdrop-filter:var(--blur-float);transition:border-color var(--dur-2),box-shadow var(--dur-2)}
+.a-comp{position:relative;z-index:4;display:flex;flex-direction:column;gap:4px;padding:8px;border:var(--line) solid var(--composer-bd);border-radius:var(--r-composer);background:var(--composer-bg);box-shadow:var(--shadow-float);-webkit-backdrop-filter:var(--blur-float);backdrop-filter:var(--blur-float);transition:border-color var(--dur-2),box-shadow var(--dur-2)}
 .a-comp:focus-within{border-color:var(--accent-tx);box-shadow:var(--shadow-float),0 0 0 3px var(--accent-soft)}
 .a-comp.learn{border-color:var(--accent-bd);background:linear-gradient(var(--accent-soft),var(--accent-soft)),var(--composer-bg)}
 .a-comp.learn:focus-within{border-color:var(--accent-tx)}
@@ -3158,3 +3157,5 @@ input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)
 .accc-r{flex-wrap:wrap}
 .accc-del{margin-top:var(--s-5);padding-top:var(--s-4);border-top:1px solid var(--bd2)}
 .accc-del .hint{margin-top:var(--s-2)}
+/* Історія чатів на власному тлі, щоб не зливалася з фоном сторінки */
+.asst.tab>.a-body{background:var(--chat-veil);border-radius:var(--r-card);padding:var(--s-4)}
