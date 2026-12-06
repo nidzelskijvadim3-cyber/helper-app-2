@@ -1479,6 +1479,7 @@ export const DE = {
  "Зміни, яких ще немає на сервері, буде втрачено разом із даними на цьому пристрої. Збережіть копію або вийдіть пізніше, коли буде мережа.": "Änderungen, die noch nicht auf dem Server sind, gehen mit den Daten auf diesem Gerät verloren. Speichere eine Sicherung oder melde dich später ab, wenn du Netz hast.",
  "Спершу дані буде синхронізовано, потім видалено з цього пристрою. Після входу вони повернуться з сервера.": "Zuerst werden die Daten synchronisiert, dann von diesem Gerät gelöscht. Nach der Anmeldung kommen sie vom Server zurück.",
  "Все одно вийти": "Trotzdem abmelden",
+ "Сервер тимчасово недоступний. Спробуємо пізніше.": "Der Server ist vorübergehend nicht erreichbar. Wir versuchen es später erneut.",
  "Увійти через Google": "Mit Google anmelden",
  "Переходимо до Google…": "Weiter zu Google…",
  "Увійдіть через свій акаунт Google — окремий пароль не потрібен. Якщо акаунта в застосунку ще немає, його буде створено.": "Melde dich mit deinem Google-Konto an – ein extra Passwort brauchst du nicht. Wenn du in der App noch kein Konto hast, wird es angelegt.",

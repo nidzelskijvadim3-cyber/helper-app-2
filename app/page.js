@@ -461,7 +461,7 @@ function App() {
   // Офлайн: мережеву помилку позначає sync.js (code 'net', app/neterr.js) — показуємо людський текст і не фарбуємо статус у «помилку».
   // Будь-яка інша помилка (зокрема TypeError із коду синхронізації) лишається помилкою з червоною крапкою.
   const SYNC_OFF = "Немає мережі. Синхронізація продовжиться, щойно з’явиться зв’язок.";
-  const syncErr = e => (e.code === 401 ? (auth.enabled ? tr("Увійдіть знову, щоб синхронізувати.") : tr("Невірний пароль")) : e.code === 503 ? tr("Сервер синхронізації не налаштований. Див. інструкцію.") : isNetErr(e) ? tr(SYNC_OFF) : (e.message || 'Error'));
+  const syncErr = e => (e.code === 'down' ? tr("Сервер тимчасово недоступний. Спробуємо пізніше.") : e.code === 401 ? (auth.enabled ? tr("Увійдіть знову, щоб синхронізувати.") : tr("Невірний пароль")) : e.code === 503 ? tr("Сервер синхронізації не налаштований. Див. інструкцію.") : isNetErr(e) ? tr(SYNC_OFF) : (e.message || 'Error'));
   const runSync = async ({ manual = false } = {}) => {
     if (syncing.current) return false;
     // автозапуск без мережі пропускаємо (подія 'online' сама запустить синхронізацію);
@@ -476,7 +476,7 @@ function App() {
         // інакше чужі задачі й документи потрапили б в акаунт.
         const cu = readStored(); if (!cu) throw Object.assign(new Error('no session'), { code: 401 });
         let owner = ''; try { owner = localStorage.getItem(OWNER_KEY) || ''; } catch (e) {}
-        if (owner && owner !== cu.userId) throw new Error(tr("На цьому пристрої дані іншого акаунта. Синхронізацію зупинено, щоб не змішати їх."));
+        if (owner && owner !== cu.userId) throw Object.assign(new Error(tr("На цьому пристрої дані іншого акаунта. Синхронізацію зупинено, щоб не змішати їх.")), { code: 'owner' });
         if (!owner) { try { localStorage.setItem(OWNER_KEY, cu.userId); } catch (e) {} }
         const sb = await getSupa(); if (!sb) throw new Error(tr("Сервер синхронізації не налаштований. Див. інструкцію."));
         const r = await syncCloud({ getState: () => stRef.current, setState: applySync, sb, userId: cu.userId });
@@ -488,6 +488,19 @@ function App() {
     syncing.current = false;
     return ok;
   };
+  useEffect(() => {
+    if (!ready) return;
+    const key = nsKey('helper-next');
+    const onStore = e => {
+      if (e.key !== key || !e.newValue) return;
+      let s; try { s = JSON.parse(e.newValue); } catch (er) { return; }
+      const cur = stRef.current, pick = o => JSON.stringify([o.items, o.notes, o.folders, o.cards, o.tests, o.cap, o.start, o.day, o.ui]);
+      const ns = { items: s.items || [], notes: s.notes || [], folders: (s.folders || []).map(f => ({ parent: '', ...f })), cards: s.cards || [], tests: s.tests || [], cap: s.cap || cur.cap, start: s.start ?? cur.start, day: s.day || cur.day, ui: s.ui ? { ...UI0, ...s.ui } : cur.ui };
+      if (pick(ns) !== pick(cur)) applySync(ns); // однакові дані не перезаписуємо — інакше вкладки перекидалися б подіями без кінця
+    };
+    window.addEventListener('storage', onStore);
+    return () => window.removeEventListener('storage', onStore);
+  }, [ready]);
   const toggleSync = async () => {
     if (sy.on) { setSyncOn(false); setSy(s => ({ ...s, on: false })); return; }
     try {

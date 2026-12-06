@@ -73,14 +73,28 @@ export async function runSync({ getState, setState, api, meta, docs, now = Date.
     since = res.last || since;
     if (!res.more) break;
   }
-  const { changes, next } = diffLocal(collectRecords(getState()), snap, started);
+  const recs = collectRecords(getState());
+  // Запобіжник: локально немає жодного запису, а знімок пам'ятає багато — це втрачений або пошкоджений локальний стан
+  // (а не справжнє видалення). Інакше diffLocal розіслав би надгробки й стер дані акаунта на сервері та всіх пристроях.
+  // Скидаємо знімок і курсор: наступний прогін заново завантажить усе з сервера.
+  const localN = [...recs.keys()].filter(k => k[0] !== 's').length;
+  const snapN = Object.entries(snap).filter(([k, x]) => k[0] !== 's' && !x.d).length;
+  if (localN === 0 && snapN >= 5) {
+    meta.set({ ...meta.get(), snap: {}, since: 0, lastDoc: 0 });
+    const e = new Error('local state empty, re-pull'); e.code = 'repull'; throw e;
+  }
+  const { changes, next } = diffLocal(recs, snap, started);
   const docRecs = await collectDocRecords(docs, m0.lastDoc || 0, got);
   const tombs = docs.readTombs();
   const out = [...changes, ...docRecs, ...tombs.map(t => ({ k: 'm:' + t.id, t: 'm', u: t.u, d: true, data: null }))];
-  for (const b of batchBySize(out, 3000000)) await api({ action: 'push', records: b });
-  docs.clearTombs(tombs.map(t => t.id));
-  meta.set({ ...meta.get(), snap: next, since, lastDoc: started, last: now() });
-  return { pulled, pushed: out.length };
+  // Відхилені сервером записи (завеликі, квота, час) не вважаються синхронізованими: наступний прогін надішле їх знову.
+  const rej = new Set();
+  for (const b of batchBySize(out, 3000000)) { const r = await api({ action: 'push', records: b }); for (const x of (r && Array.isArray(r.rejected) ? r.rejected : [])) if (x && x.k) rej.add(x.k); }
+  for (const k of rej) { if (snap[k]) next[k] = snap[k]; else delete next[k]; }
+  const docRej = [...rej].some(k => k[0] === 'm' || k[0] === 'p');
+  docs.clearTombs(tombs.map(t => t.id).filter(id => !rej.has('m:' + id)));
+  meta.set({ ...meta.get(), snap: next, since, lastDoc: docRej ? (m0.lastDoc || 0) : started, last: now(), rejected: rej.size });
+  return { pulled, pushed: out.length - rej.size, rejected: [...rej] };
 }
 
 // ---------- Хмарна синхронізація (етап 4): Supabase RPC sync_pull / sync_push від імені користувача ----------
@@ -99,6 +113,7 @@ export const rpcErr = error => {
   const msg = String((error && (error.message || error.details)) || 'Sync error');
   const e = new Error(msg);
   if (/failed to fetch|load failed|networkerror|network error|fetch failed/i.test(msg)) e.code = 'net';
+  else if ((error && (error.code === '57014' || error.code === 'PGRST002')) || /statement timeout|upstream|service unavailable|bad gateway|gateway time/i.test(msg)) e.code = 'down';
   else if (error && (error.code === 'PGRST301' || error.code === '42501' || /jwt|not_authenticated/i.test(msg))) e.code = 401;
   return e;
 };
@@ -119,10 +134,16 @@ export function cloudApi(sb, rejected = []) {
   };
 }
 export async function syncCloud({ getState, setState, sb, userId }) {
-  const rejected = [];
-  const r = await runSync({ getState, setState, api: cloudApi(sb, rejected), meta: cloudMeta(userId), docs: store });
-  if (r.pulled) { try { window.dispatchEvent(new Event('docs-changed')); } catch (e) {} }
-  return { ...r, rejected };
+  const once = () => runSync({ getState, setState, api: cloudApi(sb), meta: cloudMeta(userId), docs: store });
+  const go = async () => {
+    let r;
+    try { r = await once(); } catch (e) { if (e.code !== 'repull') throw e; r = await once(); } // після скидання знімка — повне завантаження
+    if (r.pulled) { try { window.dispatchEvent(new Event('docs-changed')); } catch (e) {} }
+    return r;
+  };
+  // Кілька вкладок: синхронізація по черзі (Web Locks), щоб не писати один знімок одночасно.
+  if (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request) return navigator.locks.request('helper-csync', go);
+  return go();
 }
 
 export async function syncNow({ getState, setState, pass }) {

@@ -62,10 +62,12 @@ export function applyRecordsToState(st, applied) {
   return out;
 }
 
+const utf8Len = s => { let n = 0; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); n += c < 0x80 ? 1 : c < 0x800 ? 2 : (c >= 0xd800 && c < 0xdc00) ? (i++, 4) : 3; } return n; };
 export function batchBySize(list, maxBytes, maxCount = 200) {
   const out = []; let cur = [], size = 0;
   for (const r of list) {
-    const s = JSON.stringify(r).length;
+    // Сервер міряє байти UTF-8 у jsonb::text, де після кожних «,» і «:» стоїть пробіл: кирилиця — 2 байти, числові масиви штрихів ~ удвічі довші.
+    const j = JSON.stringify(r), s = utf8Len(j) + (j.match(/[,:]/g) || []).length;
     if (cur.length && (size + s > maxBytes || cur.length >= maxCount)) { out.push(cur); cur = []; size = 0; }
     cur.push(r); size += s;
   }

@@ -15,6 +15,7 @@ registerHooks({
   },
 });
 const { runSync, cloudApi, rpcErr } = await import('../app/sync.js');
+const { batchBySize } = await import('../app/sync-core.js');
 
 const ROOT = new URL('../', import.meta.url);
 const read = p => readFileSync(new URL(p, ROOT), 'utf8');
@@ -67,7 +68,7 @@ function device(uid, st = {}) {
     set: f => { state = f(state); },
     saveDoc(m, pgs) { const now = Date.now(); docs.set(m.id, { ...m, pageCount: pgs.length, _su: now }); pgs.forEach((p, i) => pages.set(pk(m.id, i), { ...p, _u: now })); },
     delDoc(id) { store.delDocRaw(id); tombs.push({ id, u: Date.now() }); },
-    sync: async () => { const rejected = []; const r = await runSync({ getState: () => state, setState: ns => { state = ns; }, api: cloudApi(sb, rejected), meta: { get: () => meta, set: o => { meta = o; } }, docs: store }); return { ...r, rejected }; },
+    sync: () => runSync({ getState: () => state, setState: ns => { state = ns; }, api: cloudApi(sb), meta: { get: () => meta, set: o => { meta = o; } }, docs: store }),
   };
 }
 const tick = () => new Promise(r => setTimeout(r, 5)); // різні мітки часу u між кроками
@@ -122,11 +123,46 @@ await test('інший користувач не бачить чужих дан�
   assert.equal(r.pulled, 0);
 });
 
+await test('відхилений сервером запис (завеликий) не вважається синхронізованим і надсилається знову', async () => {
+  await tick();
+  ipad.set(s => ({ ...s, notes: [...s.notes, { id: 'big', text: 'я'.repeat(600000) }] })); // > 1 MiB у UTF-8
+  const r1 = await ipad.sync();
+  assert.deepEqual(r1.rejected, ['n:big']);
+  await tick(); const r2 = await ipad.sync();
+  assert.deepEqual(r2.rejected, ['n:big'], 'повтор, а не тиша');
+  ipad.set(s => ({ ...s, notes: s.notes.filter(x => x.id !== 'big') }));
+  await tick(); const r3 = await ipad.sync();
+  assert.equal(r3.rejected.length, 0);
+});
+
+await test('порожній локальний стан при повному знімку не стирає акаунт: скидання знімка й повне завантаження', async () => {
+  const many = Array.from({ length: 6 }, (_, i) => ({ id: 100 + i, t: 'Задача ' + i }));
+  ipad.set(s => ({ ...s, items: [...s.items, ...many] }));
+  await tick(); await ipad.sync();
+  const keep = ipad.state.items.length;
+  ipad.set(s => ({ ...s, items: [], notes: [] })); // втрачений / пошкоджений локальний стан, мета лишилась
+  await tick();
+  await assert.rejects(ipad.sync(), e => e.code === 'repull');
+  await ipad.sync();
+  assert.equal(ipad.state.items.length, keep, 'дані повернулись із сервера');
+  await tick(); await mac.sync();
+  assert.equal(mac.state.items.length, keep, 'на іншому пристрої нічого не видалено');
+});
+
+await test('пачки міряються в байтах UTF-8 з пробілами jsonb: кирилиця не перевищує ліміт сервера', async () => {
+  const notes = Array.from({ length: 150 }, (_, i) => ({ k: 'n:c' + i, t: 'n', u: 1, d: false, data: { id: 'c' + i, text: 'ї'.repeat(19000) } }));
+  const parts = batchBySize(notes, 3000000);
+  assert.ok(parts.length >= 2);
+  for (const p of parts) assert.ok(Buffer.byteLength(JSON.stringify(p)) < 4 * 1024 * 1024 * 0.8);
+  const r = await mac.sync(); assert.equal(r.rejected.length, 0);
+});
+
 await test('помилки RPC: мережа → code net, без входу → 401', async () => {
   assert.equal(rpcErr({ message: 'TypeError: Failed to fetch' }).code, 'net');
   assert.equal(rpcErr({ message: 'Load failed' }).code, 'net');
   assert.equal(rpcErr({ code: '42501', message: 'not_authenticated' }).code, 401);
   assert.equal(rpcErr({ message: 'quota_exceeded' }).code, undefined);
+  assert.equal(rpcErr({ code: '57014', message: 'canceling statement due to statement timeout' }).code, 'down');
 });
 
 await db.close();
