@@ -1490,6 +1490,17 @@ export const DE = {
  "Вхід через Google скасовано. Спробуйте ще раз, коли будете готові.": "Die Anmeldung mit Google wurde abgebrochen. Versuche es noch einmal, wenn du so weit bist.",
  "Google не підтвердив вхід. Спробуйте ще раз.": "Google hat die Anmeldung nicht bestätigt. Versuche es noch einmal.",
  "Не вдалося завершити вхід. Почніть ще раз у цьому самому вікні.": "Die Anmeldung konnte nicht abgeschlossen werden. Starte sie noch einmal in diesem Fenster.",
+ // Помічник v2 (design/ai-page-v2.html)
+ "Цього тижня": "Diese Woche",
+ "Раніше": "Früher",
+ "Оберіть, що зберегти": "Wähle aus, was gespeichert werden soll",
+ "Обрано {n} з {m}": "{n} von {m} ausgewählt",
+ "Додати ({n})": "Hinzufügen ({n})",
+ "Застосувати ({n})": "Übernehmen ({n})",
+ "Зупинити відповідь": "Antwort stoppen",
+ "Помічник може помилятися — перевіряйте важливе.": "Der Assistent kann sich irren – prüfe Wichtiges nach.",
+ "До нових повідомлень": "Zu neuen Nachrichten",
+ "Не вдалося отримати відповідь": "Keine Antwort erhalten",
 };
 // Множина: українська — 3 форми (1 картка, 2 картки, 5 карток), німецька — 2 (переклад форм f1 і f5).
 export function plural(n, f1, f2, f5) {
