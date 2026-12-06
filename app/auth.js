@@ -364,10 +364,11 @@ function OtpForm({ onDone }) {
 }
 
 // ---------- Налаштування → Акаунт ----------
-export function AccountCard({ onBackup, backupBusy }) {
+export function AccountCard({ onBackup, backupBusy, onBeforeSignOut }) {
   const { email, signOut } = useAuth();
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [fail, setFail] = useState(false); // остання синхронізація перед виходом не вдалася
   const btnRef = useRef(null);
   return <section className="card accc" aria-labelledby="accc-h">
     <p className="sec" id="accc-h">{tr("Акаунт")}</p>
@@ -375,12 +376,18 @@ export function AccountCard({ onBackup, backupBusy }) {
     {!ask ? <button ref={btnRef} className="btn2" onClick={() => setAsk(true)}>{tr("Вийти")}</button>
       : <div className="ics-off" role="group" aria-labelledby="accc-q">
         {WIPE_ON_SIGNOUT
-          ? <p id="accc-q"><b>{tr("Вийти з акаунта?")}</b> {tr("Дані на цьому пристрої буде видалено: задачі, нотатки, документи, картки й налаштування. Якщо їх ще немає на сервері, спершу збережіть копію.")}</p>
+          ? (fail
+            ? <p id="accc-q" role="alert"><b>{tr("Не вдалося синхронізувати.")}</b> {tr("Зміни, яких ще немає на сервері, буде втрачено разом із даними на цьому пристрої. Збережіть копію або вийдіть пізніше, коли буде мережа.")}</p>
+            : <p id="accc-q"><b>{tr("Вийти з акаунта?")}</b> {tr("Спершу дані буде синхронізовано, потім видалено з цього пристрою. Після входу вони повернуться з сервера.")}</p>)
           : <p id="accc-q"><b>{tr("Вийти з акаунта?")}</b> {tr("Дані на цьому пристрої залишаться.")}</p>}
         <div className="row accc-r">
           {WIPE_ON_SIGNOUT && <button className="btn2" onClick={onBackup} disabled={busy || backupBusy}>{backupBusy ? tr("Зберігаю…") : tr("Зберегти копію")}</button>}
-          <button className="btn2 wn" disabled={busy} onClick={async () => { setBusy(true); await signOut(); }}>{busy ? tr("Виходжу…") : WIPE_ON_SIGNOUT ? tr("Вийти й видалити дані") : tr("Вийти")}</button>
-          <button className="btn2" autoFocus disabled={busy} onClick={() => { setAsk(false); setTimeout(() => btnRef.current && btnRef.current.focus(), 0); }}>{tr("Скасувати")}</button>
+          <button className="btn2 wn" disabled={busy} onClick={async () => {
+            setBusy(true);
+            if (WIPE_ON_SIGNOUT && !fail && onBeforeSignOut && !(await onBeforeSignOut())) { setFail(true); setBusy(false); return; }
+            await signOut();
+          }}>{busy ? tr("Виходжу…") : fail ? tr("Все одно вийти") : tr("Вийти")}</button>
+          <button className="btn2" autoFocus disabled={busy} onClick={() => { setAsk(false); setFail(false); setTimeout(() => btnRef.current && btnRef.current.focus(), 0); }}>{tr("Скасувати")}</button>
         </div></div>}
     {/* TODO(етап 4): «Видалити акаунт» → повторний вхід кодом → DELETE /api/account (ADR-0001 п. 6, Tech Spec §7.4). */}
     <div className="accc-del">
