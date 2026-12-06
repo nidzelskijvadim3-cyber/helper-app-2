@@ -44,27 +44,40 @@ function systemBlocks(system) {
   if (i < 0) return [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }];
   return [{ type: 'text', text: system.slice(0, i), cache_control: { type: 'ephemeral' } }, { type: 'text', text: system.slice(i + 1) }];
 }
+// Кеш промпту — лише там, де незмінна частина повторюється (чат, швидке додавання, репетитор); квіз і пояснення щоразу інші.
+const CACHED = new Set(['chat', 'parse', 'tutor']);
 const claudeParams = (system, messages, mode) => ({
   model: MODEL,
   max_tokens: 16000,
-  system: systemBlocks(system),
+  system: CACHED.has(mode) ? systemBlocks(system) : system,
   output_config: { effort: EFFORT[mode] || 'low' },
   messages,
 });
 
 // Потоковий Claude: повертає ReadableStream тексту, щойно прийшов перший шматок відповіді.
 // Помилка чи порожня відповідь ДО першого тексту → кидаємо, і маршрут переходить до запасного ШІ звичайним запитом.
-async function claudeStream(system, messages, mode) {
+// Таймаут SDK рахує лише до заголовків відповіді, тож для потоку свої межі: перший текст за 20 с (інакше — запасний ШІ),
+// увесь потік — 50 с (maxDuration 60). Відміна клієнтом (reqSignal, cancel) зупиняє запит до Anthropic.
+const FIRST_MS = Number(process.env.AI_FIRST_MS) || 20000, TOTAL_MS = 50000; // AI_FIRST_MS — лише для тестів
+async function claudeStream(system, messages, mode, reqSignal) {
   const client = new Anthropic({ maxRetries: 1, timeout: 25000 });
-  const stream = client.messages.stream(claudeParams(system, messages, mode));
+  const ac = new AbortController();
+  const abort = () => ac.abort();
+  if (reqSignal) { if (reqSignal.aborted) abort(); else reqSignal.addEventListener('abort', abort, { once: true }); }
+  const firstT = setTimeout(abort, FIRST_MS), totalT = setTimeout(abort, TOTAL_MS);
+  const done_ = () => { clearTimeout(firstT); clearTimeout(totalT); if (reqSignal) reqSignal.removeEventListener('abort', abort); };
+  const stream = client.messages.stream(claudeParams(system, messages, mode), { signal: ac.signal });
   const it = stream[Symbol.asyncIterator]();
   let first = '';
-  for (;;) {
-    const { value, done } = await it.next();
-    if (done) break;
-    if (value.type === 'content_block_delta' && value.delta.type === 'text_delta' && value.delta.text) { first = value.delta.text; break; }
-  }
-  if (!first) { const fm = await stream.finalMessage().catch(() => null); throw new Error(fm && fm.stop_reason === 'refusal' ? 'запит відхилено політикою безпеки' : 'порожня відповідь'); }
+  try {
+    for (;;) {
+      const { value, done } = await it.next();
+      if (done) break;
+      if (value.type === 'content_block_delta' && value.delta.type === 'text_delta' && value.delta.text) { first = value.delta.text; break; }
+    }
+  } catch (e) { done_(); if (e instanceof Anthropic.APIUserAbortError) throw new Error('немає відповіді за ' + FIRST_MS / 1000 + ' с'); throw e; }
+  clearTimeout(firstT);
+  if (!first) { done_(); const fm = await stream.finalMessage().catch(() => null); throw new Error(fm && fm.stop_reason === 'refusal' ? 'запит відхилено політикою безпеки' : 'порожня відповідь'); }
   const enc = new TextEncoder();
   return new ReadableStream({
     async start(ctrl) {
@@ -76,9 +89,12 @@ async function claudeStream(system, messages, mode) {
           if (value.type === 'content_block_delta' && value.delta.type === 'text_delta') ctrl.enqueue(enc.encode(value.delta.text));
         }
         ctrl.close();
-      } catch (e) { console.error('Claude stream error:', e); ctrl.error(e); }
+      } catch (e) {
+        if (e instanceof Anthropic.APIUserAbortError) { try { ctrl.close(); } catch (er) {} return; } // зупинено користувачем або за часом
+        console.error('Claude stream error:', e); try { ctrl.error(e); } catch (er) {}
+      } finally { done_(); }
     },
-    cancel() { try { stream.abort(); } catch (e) {} },
+    cancel() { abort(); },
   });
 }
 
@@ -327,7 +343,7 @@ export async function POST(req) {
     const msgs = toClaudeMessages(messages);
     try {
       if (msgs.length) {
-        const body = await claudeStream(system, msgs, mode);
+        const body = await claudeStream(system, msgs, mode, req.signal);
         return new Response(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-AI': 'claude' } });
       }
     } catch (e) { console.error('Claude API error:', e); errs.push('claude: ' + (e instanceof Anthropic.APIError || e instanceof Anthropic.APIConnectionError ? errorText(e) : e.message)); }

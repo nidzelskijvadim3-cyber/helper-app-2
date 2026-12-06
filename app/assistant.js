@@ -267,6 +267,7 @@ export default function Assistant(props) {
       const messages = list.map((m, i) => ({ role: m.role, text: forAI(m), ...(i === list.length - 1 && images.length ? { images, imageLabels: labels } : {}) }));
       const raw = await call({ mode: mode === 'learn' ? 'tutor' : 'chat', messages, ctx: { ...base, material } }, ac.signal, r => setStreamTx(partialReply(r)));
       let { reply, actions } = parseAI(raw);
+      if (reply === raw) reply = partialReply(raw) || reply; // обірваний JSON (ліміт / відмова посеред потоку) — показуємо вже написаний текст, а не сирий JSON
       if (mode === 'learn') actions = actions.filter(a => a.type === 'add_cards');
       const ref = ctx && (ctx.k === 'doc' || ctx.k === 'note') ? { k: ctx.k, id: ctx.id, title: ctx.title } : undefined;
       const m = { role: 'model', text: reply || (actions.length ? '' : tr("Порожня відповідь")), ref };

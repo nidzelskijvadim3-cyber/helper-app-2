@@ -206,8 +206,11 @@ async function callAIx(body, signal, onRaw) {
     r = await fetch('/api/chat', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-pass': localStorage.getItem('helper-pass') || '' }, body: JSON.stringify({ ...body, lang: getLang(), ...(onRaw ? { stream: true } : {}) }) });
   } catch (e) { if (e && e.name === 'AbortError') throw e; const err = new Error(tr("Немає зв’язку із сервером.")); err.code = 0; err.detail = String(e && e.message || e); throw err; }
   if (r.ok && /^text\/plain/.test(r.headers.get('content-type') || '')) {
-    try { const text = await readTextStream(r, onRaw); if (!text.trim()) throw new Error(tr("Порожня відповідь")); return { text, ai: r.headers.get('x-ai') || 'claude', fb: false }; }
+    let text = '';
+    try { text = await readTextStream(r, onRaw); }
     catch (e) { if (e && e.name === 'AbortError') throw e; const err = new Error(tr("Зв’язок перервався. Спробуйте ще раз.")); err.code = 0; err.detail = String(e && e.message || e); throw err; }
+    if (!text.trim()) { const err = new Error(tr("Порожня відповідь")); err.code = 0; throw err; }
+    return { text, ai: r.headers.get('x-ai') || 'claude', fb: false };
   }
   const d = await r.json().catch(() => ({}));
   if (r.status === 401) { const err = new Error(tr("Потрібен пароль доступу до ШІ. Його вводять у Налаштуваннях.")); err.code = 401; throw err; }
