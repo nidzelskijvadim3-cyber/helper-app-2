@@ -5,6 +5,7 @@ import { useState, useEffect, useRef } from 'react';
 import { t as tr, loc, getLang, plural } from './i18n';
 import { listDocs, getDocFull, docMaterial, materialOf, TEXT_PAGES, shrink, Layer } from './docs';
 import { noDateTasks } from './plan';
+import { partialReply } from './aistream';
 
 const P = {
   ai: <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" />,
@@ -105,6 +106,7 @@ export default function Assistant(props) {
   const [inp, setInp] = useState('');
   const [att, setAtt] = useState([]);
   const [busy, setBusy] = useState(null); // id розмови, що чекає відповіді
+  const [streamTx, setStreamTx] = useState(''); // текст відповіді, що ще друкується (потік)
   const [online, setOnline] = useState(true);
   const [menu, setMenu] = useState(false);
   const [pick, setPick] = useState(null); // { step: 'mat'|'pages'|'deck', ... }
@@ -155,6 +157,8 @@ export default function Assistant(props) {
     clearPending();
   }, [pending]);
   useEffect(() => { if (endRef.current && view === 'chat') endRef.current.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'end' }); }, [msgs.length, busyHere, curId, view]);
+  // потік: тримаємо низ відповіді в полі зору, поки вона друкується
+  useEffect(() => { if (streamTx && endRef.current && view === 'chat') endRef.current.scrollIntoView({ block: 'end' }); }, [streamTx]);
   // поле: автозбільшення до 5 рядків
   useEffect(() => {
     const el = taRef.current; if (!el) return;
@@ -252,7 +256,7 @@ export default function Assistant(props) {
     return (m.text || '') + '\n[Запропоновані дії: ' + m.prev.acts.length + '; ' + st + ']';
   };
   async function run(id, hist, mode, ctx, pics) {
-    setBusy(id); setLive(tr("Думаю…"));
+    setBusy(id); setStreamTx(''); setLive(tr("Думаю…"));
     const ac = new AbortController(); abortRef.current = ac;
     const add = m => upChat(id, c => ({ ...c, msgs: [...c.msgs, { ...m, ts: Date.now() }], upd: Date.now() }));
     try {
@@ -261,8 +265,9 @@ export default function Assistant(props) {
       pics.forEach((u, i) => { images.push(u); labels.push(tr("Фото") + ' ' + (i + 1)); });
       const list = hist.filter(m => !m.err && !m.stopped).slice(-12);
       const messages = list.map((m, i) => ({ role: m.role, text: forAI(m), ...(i === list.length - 1 && images.length ? { images, imageLabels: labels } : {}) }));
-      const raw = await call({ mode: mode === 'learn' ? 'tutor' : 'chat', messages, ctx: { ...base, material } }, ac.signal);
+      const raw = await call({ mode: mode === 'learn' ? 'tutor' : 'chat', messages, ctx: { ...base, material } }, ac.signal, r => setStreamTx(partialReply(r)));
       let { reply, actions } = parseAI(raw);
+      if (reply === raw) reply = partialReply(raw) || reply; // обірваний JSON (ліміт / відмова посеред потоку) — показуємо вже написаний текст, а не сирий JSON
       if (mode === 'learn') actions = actions.filter(a => a.type === 'add_cards');
       const ref = ctx && (ctx.k === 'doc' || ctx.k === 'note') ? { k: ctx.k, id: ctx.id, title: ctx.title } : undefined;
       const m = { role: 'model', text: reply || (actions.length ? '' : tr("Порожня відповідь")), ref };
@@ -273,7 +278,7 @@ export default function Assistant(props) {
       if (e && e.name === 'AbortError') { add({ role: 'model', stopped: true, text: tr("Зупинено.") }); setLive(tr("Зупинено.")); }
       else { if (e && e.code === 401 && on401) on401(); const t = (e && e.message) || tr("Не вдалося отримати відповідь."); add({ role: 'model', err: true, text: t }); setLive(tr("Помилка") + ': ' + t); }
     }
-    abortRef.current = null; setBusy(null);
+    abortRef.current = null; setBusy(null); setStreamTx('');
   }
   function send(text, o = {}) {
     const t = String(text || '').trim();
@@ -518,7 +523,8 @@ export default function Assistant(props) {
             <I n={copied === i ? 'check' : 'copy'} s={16} />{copied === i ? tr("Скопійовано") : tr("Скопіювати")}</button></div>}
           {i === lastModel && m.text && m.ref && m.ref.k === 'note' && <div className="a-ma"><button className="a-tb" onClick={() => onOpenRef(m.ref)}><I n="doc" s={16} />{tr("Відкрити")} «{m.ref.title}»</button></div>}
         </div>)}
-    {busyHere && <div className="a-think"><span className="typing" aria-hidden="true"><i /><i /><i /></span><span>{tr("Думаю…")}</span><button className="btn2 sm" onClick={stop}><I n="stop" s={16} />{tr("Зупинити")}</button></div>}
+    {busyHere && streamTx && <div className="a-am a-live"><div className="a-at"><AText text={streamTx} /></div></div>}
+    {busyHere && <div className="a-think">{!streamTx && <><span className="typing" aria-hidden="true"><i /><i /><i /></span><span>{tr("Думаю…")}</span></>}<button className="btn2 sm" onClick={stop}><I n="stop" s={16} />{tr("Зупинити")}</button></div>}
     <div ref={endRef} />
   </div>;
 
