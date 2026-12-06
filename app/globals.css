@@ -3047,6 +3047,26 @@ input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)
 .auth-alt{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s-2);margin-top:var(--s-4)}
 .auth-alt .lnk{font-size:var(--fs-cap)}
 .auth-st{min-height:1.4em;text-align:center}
+/* Вхід через Google: офіційний вигляд кнопки (Sign in with Google, «pill»): світла — #FFF / рамка #747775 / текст #1F1F1F,
+   темна — #131314 / #8E918F / #E3E3E3; знак «G» кольоровий, 20 px. Тема — як у застосунку (типова темна). */
+.gsi{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:48px;padding:0 16px;border-radius:999px;border:1px solid #8E918F;background:#131314;color:#E3E3E3;font:inherit;font-size:15px;font-weight:var(--fw-medium);letter-spacing:.01em;cursor:pointer;transition:background-color .15s,box-shadow .15s}
+.gsi:hover:not(:disabled){background:#1C1C1E;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.gsi:disabled{opacity:.62;cursor:default}
+.gsi-g{flex:none}
+:root[data-theme="light"] .gsi{background:#FFFFFF;border-color:#747775;color:#1F1F1F}
+:root[data-theme="light"] .gsi:hover:not(:disabled){background:#F8F9FA}
+@media(prefers-color-scheme:light){:root[data-theme="auto"] .gsi{background:#FFFFFF;border-color:#747775;color:#1F1F1F}
+  :root[data-theme="auto"] .gsi:hover:not(:disabled){background:#F8F9FA}}
+.auth-hint{margin:var(--s-3) 0 0}
+.auth-wait{margin:0;text-align:center}
+.auth-more{margin-top:var(--s-5);border-top:1px solid var(--glass-bd);padding-top:var(--s-2)}
+.auth-more>summary{display:flex;align-items:center;min-height:44px;cursor:pointer;color:var(--accent-tx);font-size:var(--fs-sm);font-weight:var(--fw-semibold);list-style:none;border-radius:var(--r-md)}
+.auth-more>summary::-webkit-details-marker{display:none}
+.auth-more>summary::after{content:'';width:8px;height:8px;margin-left:10px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-2px) rotate(45deg);transition:transform .15s}
+.auth-more[open]>summary::after{transform:translateY(2px) rotate(-135deg)}
+.auth-otp{margin-top:var(--s-3)}
+.auth-h2{font-size:var(--fs-t3);margin:0 0 var(--s-2)}
+@media(prefers-reduced-motion:reduce){.gsi,.auth-more>summary::after{transition:none}}
 @media(max-width:599px){.auth{justify-content:flex-start;padding-top:calc(var(--s-16) + var(--s-4))}.auth-card{padding:var(--s-6) var(--s-5);border-radius:var(--r-xl)}}
 /* Налаштування → Акаунт */
 .accc-me{display:flex;flex-direction:column;gap:2px;margin:0 0 var(--s-3)}

@@ -1468,6 +1468,16 @@ export const DE = {
  "Скоро: видалення акаунта й усіх даних на сервері.": "Bald verfügbar: Konto und alle Daten auf dem Server löschen.",
  "Старий акаунт синхронізації": "Altes Sync-Konto",
  "До перенесення даних в акаунт (наступне оновлення) синхронізація працює як раніше — через імʼя та пароль.": "Bis die Daten ins Konto übertragen werden (nächstes Update), funktioniert die Synchronisierung wie bisher – mit Name und Passwort.",
+ // Вхід через Google (app/auth.js)
+ "Увійти через Google": "Mit Google anmelden",
+ "Переходимо до Google…": "Weiter zu Google…",
+ "Увійдіть через свій акаунт Google — окремий пароль не потрібен. Якщо акаунта в застосунку ще немає, його буде створено.": "Melde dich mit deinem Google-Konto an – ein extra Passwort brauchst du nicht. Wenn du in der App noch kein Konto hast, wird es angelegt.",
+ "Увійти кодом з пошти": "Mit Code per E-Mail anmelden",
+ "Завершуємо вхід…": "Anmeldung wird abgeschlossen…",
+ "Відкрийте сайт у Safari, увійдіть там, потім відкрийте застосунок з екрана «Додому».": "Öffne die Website in Safari, melde dich dort an und öffne die App danach über den Home-Bildschirm.",
+ "Вхід через Google скасовано. Спробуйте ще раз, коли будете готові.": "Die Anmeldung mit Google wurde abgebrochen. Versuche es noch einmal, wenn du so weit bist.",
+ "Google не підтвердив вхід. Спробуйте ще раз.": "Google hat die Anmeldung nicht bestätigt. Versuche es noch einmal.",
+ "Не вдалося завершити вхід. Почніть ще раз у цьому самому вікні.": "Die Anmeldung konnte nicht abgeschlossen werden. Starte sie noch einmal in diesem Fenster.",
 };
 // Множина: українська — 3 форми (1 картка, 2 картки, 5 карток), німецька — 2 (переклад форм f1 і f5).
 export function plural(n, f1, f2, f5) {

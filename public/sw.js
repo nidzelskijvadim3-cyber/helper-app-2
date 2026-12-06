@@ -49,6 +49,7 @@ const PUBLIC_STATIC = /\.(?:png|svg|ico|webp|jpg|jpeg|json|webmanifest|mjs|woff2
 const sameOrigin = url => url.origin === self.location.origin;
 const isApi = url => url.pathname === '/api' || url.pathname.startsWith('/api/');
 const isNextStatic = url => url.pathname.startsWith('/_next/static/');
+const isShellUrl = url => url.pathname === '/' && !url.search;
 const isRsc = (req, url) => req.headers.has('RSC') || req.headers.has('Next-Router-State-Tree') || url.searchParams.has('_rsc');
 // Відповідь, яку безпечно класти в кеш: успішна, своя (basic), без редиректу.
 const cacheable = res => !!res && res.ok && res.type === 'basic' && !res.redirected;
@@ -119,8 +120,9 @@ async function networkFirstNav(event) {
   const net = (async () => {
     const pre = event.preloadResponse ? await event.preloadResponse.catch(() => null) : null;
     const res = pre || await fetch(event.request);
-    // Оболонку оновлюємо лише відповіддю на «/» (start_url); інші шляхи не засмічують кеш.
-    if (cacheable(res) && new URL(event.request.url).pathname === '/') await cache.put('/', res.clone());
+    // Оболонку оновлюємо лише відповіддю на «/» (start_url) без query; інші шляхи не засмічують кеш.
+    // «/?code=…» (повернення з входу через Google) та інші адреси з query оболонку не перезаписують.
+    if (cacheable(res) && isShellUrl(new URL(event.request.url))) await cache.put('/', res.clone());
     if (res.status >= 500) throw new Error('sw: server ' + res.status); // сервер лежить — краще оболонка з кешу
     return res;
   })();

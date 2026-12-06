@@ -8,6 +8,8 @@ import {
   otpInit, otpReducer, validEmail, normEmail, cleanCode, resendLeft, classifyAuthError,
   sendCode, verifyCode, keysToWipe, dbsToWipe, signOutKeys, WIPE_ON_SIGNOUT,
   makeAuthFetch, ownerOnSignIn, OWNER_KEY, storageEvent, OTP_TTL_S,
+  authReturn, oauthErrorKey, cleanAuthUrl, classifyExchangeError, finishOAuthReturn, afterExchange, startGoogle,
+  OAUTH_KEY, OAUTH_PENDING_MS, SAFARI_HINT_MS, isStandalone, showSafariHint,
 } from '../app/auth-core.js';
 
 let n = 0;
@@ -24,10 +26,11 @@ test('authConfig: без env або з поганим URL — вхід вимк�
   assert.deepEqual(authConfig(' https://x.supabase.co/ ', ' k '), { url: 'https://x.supabase.co', key: 'k' });
   assert.deepEqual(authConfig('http://127.0.0.1:54321', 'k'), { url: 'http://127.0.0.1:54321', key: 'k' });
 });
-test('clientOptions: сесія в localStorage, автооновлення, без розбору URL', () => {
+test('clientOptions: сесія в localStorage, автооновлення, PKCE з розбором ?code= в URL', () => {
   const st = {}; const o = clientOptions(st);
   assert.equal(o.auth.storage, st); assert.equal(o.auth.storageKey, AUTH_KEY);
-  assert.equal(o.auth.persistSession, true); assert.equal(o.auth.autoRefreshToken, true); assert.equal(o.auth.detectSessionInUrl, false);
+  assert.equal(o.auth.persistSession, true); assert.equal(o.auth.autoRefreshToken, true);
+  assert.equal(o.auth.detectSessionInUrl, true); assert.equal(o.auth.flowType, 'pkce');
   assert.equal(o.global, undefined);
 });
 
@@ -327,6 +330,199 @@ test('supabase-js: «Вийти» (scope local) без мережі все од�
   const c = mkClient(st, async () => { throw new TypeError('Failed to fetch'); });
   await c.auth.signOut({ scope: 'local' });
   assert.equal(st.m.has(AUTH_KEY), false);
+  await done(c);
+});
+
+// ---------- Вхід через Google: повернення ?code= / ?error=, ворота, підказка iOS PWA ----------
+const APP = 'https://helper-app-2.vercel.app';
+test('authReturn: ?code= → обмін; ?error= (query або #hash) → ключ тексту; звичайна адреса → нічого', () => {
+  assert.deepEqual(authReturn(APP + '/?code=4f1c-uuid'), { kind: 'code' });
+  assert.deepEqual(authReturn(APP + '/?code=abc&sb_flow_id=f1'), { kind: 'code' });
+  assert.deepEqual(authReturn(APP + '/?error=access_denied&error_code=access_denied&error_description=The+user+denied'), { kind: 'error', err: 'cancelled' });
+  assert.deepEqual(authReturn(APP + '/#error=server_error&error_description=Unable+to+exchange+external+code'), { kind: 'error', err: 'oauth' });
+  assert.deepEqual(authReturn(APP + '/?error=invalid_request&error_code=bad_oauth_state&error_description=OAuth+state+not+found'), { kind: 'error', err: 'oauth' });
+  assert.deepEqual(authReturn(APP + '/?error=access_denied&error_code=signup_disabled&error_description=Signups+not+allowed'), { kind: 'error', err: 'unavailable' });
+  assert.deepEqual(authReturn(APP + '/?error=x&code=abc'), { kind: 'error', err: 'oauth' }, 'помилка важливіша за код');
+  for (const u of [APP + '/', APP + '/?tab=today', APP + '/#today', 'not a url', '']) assert.deepEqual(authReturn(u), { kind: 'none' }, u);
+});
+test('oauthErrorKey: провайдер вимкнено → «недоступний»; скасування → «скасовано»; інше → загальна помилка Google', () => {
+  assert.equal(oauthErrorKey('access_denied'), 'cancelled');
+  assert.equal(oauthErrorKey('invalid_request', 'provider_disabled'), 'unavailable');
+  assert.equal(oauthErrorKey('validation_failed', '', 'Unsupported provider: provider is not enabled'), 'unavailable');
+  assert.equal(oauthErrorKey('server_error'), 'oauth');
+  assert.equal(oauthErrorKey(''), 'oauth');
+});
+test('cleanAuthUrl: прибирає code, sb_flow_id і error*, решту query й звичайний #hash лишає', () => {
+  assert.equal(cleanAuthUrl(APP + '/?code=abc'), '/');
+  assert.equal(cleanAuthUrl(APP + '/?code=abc&sb_flow_id=f1'), '/');
+  assert.equal(cleanAuthUrl(APP + '/?tab=plan&code=abc#x'), '/?tab=plan#x');
+  assert.equal(cleanAuthUrl(APP + '/?error=access_denied&error_code=access_denied&error_description=No'), '/');
+  assert.equal(cleanAuthUrl(APP + '/#error=server_error&error_description=x'), '/');
+  assert.equal(cleanAuthUrl(APP + '/?a=1'), '/?a=1');
+});
+test('ворота: ?code= без сесії → «завантаження» (не екран входу); із сесією — застосунок; офлайн — «Потрібен інтернет»', () => {
+  assert.equal(gateState({ enabled: true, stored: null, online: true, pending: true }), 'wait');
+  assert.equal(gateState({ enabled: true, stored: { userId: 'u' }, online: true, pending: true }), 'app');
+  assert.equal(gateState({ enabled: true, stored: null, online: false, pending: true }), 'offline');
+  assert.equal(gateState({ enabled: false, stored: null, online: true, pending: true }), 'app', 'без env вхід вимкнено');
+  assert.equal(gateState({ enabled: true, stored: null, online: true }), 'login', 'без коду — як раніше');
+});
+test('подія під час обміну: SIGNED_IN → застосунок; INITIAL_SESSION без сесії — лишаємось у «завантаженні»', () => {
+  assert.equal(gateAfterEvent({ event: 'SIGNED_IN', stored: { userId: 'u' }, online: true, current: 'wait' }).gate, 'app');
+  assert.equal(gateAfterEvent({ event: 'INITIAL_SESSION', stored: null, online: true, current: 'wait' }).gate, 'wait');
+});
+test('afterExchange: сесія є → застосунок; немає → вхід із поясненням (мережа / не вдалося завершити)', () => {
+  assert.deepEqual(afterExchange({ stored: { userId: 'u' }, error: null, online: true }), { gate: 'app', err: '' });
+  assert.deepEqual(afterExchange({ stored: null, error: null, online: true }), { gate: 'login', err: 'exchange' }, 'немає verifier: supabase-js код ігнорує');
+  assert.deepEqual(afterExchange({ stored: null, error: { name: 'AuthPKCECodeVerifierMissingError', code: 'pkce_code_verifier_not_found', status: 400 }, online: true }), { gate: 'login', err: 'exchange' });
+  assert.deepEqual(afterExchange({ stored: null, error: { code: 'flow_state_not_found', status: 404 }, online: true }), { gate: 'login', err: 'exchange' });
+  assert.deepEqual(afterExchange({ stored: null, error: { name: 'AuthRetryableFetchError', status: 0, message: 'Failed to fetch' }, online: true }), { gate: 'login', err: 'unreachable' });
+  assert.deepEqual(afterExchange({ stored: null, error: { name: 'AuthRetryableFetchError', status: 503 }, online: true }), { gate: 'login', err: 'server' });
+  assert.deepEqual(afterExchange({ stored: null, error: { name: 'AuthRetryableFetchError', status: 0 }, online: false }), { gate: 'offline', err: 'offline' });
+  assert.equal(classifyExchangeError({ code: 'bad_code_verifier', status: 400 }), 'exchange');
+});
+test('finishOAuthReturn: повертає помилку ініціалізації, виняток не кидає', async () => {
+  assert.deepEqual(await finishOAuthReturn({ auth: { initialize: async () => ({ error: null }) } }), { error: null });
+  const e = { code: 'x' };
+  assert.deepEqual(await finishOAuthReturn({ auth: { initialize: async () => ({ error: e }) } }), { error: e });
+  const r = await finishOAuthReturn({ auth: { initialize: async () => { throw new TypeError('boom'); } } });
+  assert.ok(r.error instanceof TypeError);
+});
+test('isStandalone: iOS navigator.standalone або display-mode: standalone', () => {
+  assert.equal(isStandalone({ standalone: true }, null), true);
+  assert.equal(isStandalone({}, q => ({ matches: q === '(display-mode: standalone)' })), true);
+  assert.equal(isStandalone({ standalone: false }, () => ({ matches: false })), false);
+  assert.equal(isStandalone(undefined, () => { throw new Error('x'); }), false);
+});
+test('підказка «Відкрийте сайт у Safari»: лише standalone, після 20 с без сесії, з свіжою міткою входу', () => {
+  const t0 = 1_000_000_000;
+  const base = { standalone: true, pendingAt: t0, returnedAt: t0 + 5000 };
+  assert.equal(SAFARI_HINT_MS, 20000);
+  assert.equal(showSafariHint({ ...base, now: t0 + 5000 + 19999 }), false, 'ще не минуло 20 с');
+  assert.equal(showSafariHint({ ...base, now: t0 + 5000 + 20000 }), true);
+  assert.equal(showSafariHint({ ...base, now: t0 + 25000, signedIn: true }), false, 'сесія є');
+  assert.equal(showSafariHint({ ...base, standalone: false, now: t0 + 60000 }), false, 'звичайна вкладка браузера');
+  assert.equal(showSafariHint({ ...base, pendingAt: 0, now: t0 + 60000 }), false, 'вхід через Google не починали');
+  assert.equal(showSafariHint({ ...base, returnedAt: 0, now: t0 + 60000 }), false);
+  assert.equal(showSafariHint({ ...base, now: t0 + OAUTH_PENDING_MS + 1 }), false, 'мітка застаріла');
+  assert.equal(OAUTH_KEY, 'helper-auth-oauth');
+  assert.ok(keysToWipe([OAUTH_KEY]).includes(OAUTH_KEY), 'повна очистка прибирає й мітку');
+});
+
+// ---------- справжній supabase-js: PKCE ----------
+test('startGoogle: authorize?provider=google, redirect_to = корінь застосунку, PKCE S256, verifier у сховищі під нашим ключем', async () => {
+  const st = memStorage(); const reqs = [];
+  const c = mkClient(st, async u => { reqs.push(String(u)); return json(404, {}); });
+  const r = await startGoogle(c, APP);
+  assert.equal(r.ok, true);
+  const u = new URL(r.url);
+  assert.equal(u.origin + u.pathname, URL0 + '/auth/v1/authorize');
+  assert.equal(u.searchParams.get('provider'), 'google');
+  assert.equal(u.searchParams.get('redirect_to'), APP + '/');
+  assert.equal(u.searchParams.get('code_challenge_method'), 's256');
+  assert.ok(u.searchParams.get('code_challenge'));
+  assert.equal(u.searchParams.get('skip_http_redirect'), null, 'звичайний HTTP-редирект на Google');
+  assert.ok(st.m.get(AUTH_KEY + '-code-verifier'), 'code verifier збережено');
+  assert.equal(reqs.length, 0, 'запитів до Auth немає — лише перехід');
+  const bad = await startGoogle({ auth: { signInWithOAuth: async () => { throw new TypeError('x'); } } }, APP);
+  assert.equal(bad.ok, false);
+  await done(c);
+});
+
+// Мінімальний «браузер» для supabase-js: window.location / history / document. BroadcastChannel вимикаємо, щоб тести не чули одне одного.
+async function inBrowser(href, fn) {
+  const saved = { window: globalThis.window, document: globalThis.document, BC: globalThis.BroadcastChannel };
+  const loc = { href };
+  globalThis.window = {
+    location: loc,
+    history: { state: null, replaceState(state, _t, u) { loc.href = new URL(u, loc.href).href; } },
+    addEventListener() {}, removeEventListener() {},
+  };
+  globalThis.document = { visibilityState: 'visible' };
+  globalThis.BroadcastChannel = undefined;
+  // supabase-js у «браузері» попереджає про кілька клієнтів з одним ключем — у тестах це навмисно (клієнт на кожен крок).
+  const warn = console.warn; console.warn = (...a) => { if (!/Multiple GoTrueClient/.test(String(a[0]))) warn(...a); };
+  try { return await fn(loc); }
+  finally { console.warn = warn; globalThis.window = saved.window; globalThis.document = saved.document; globalThis.BroadcastChannel = saved.BC; if (saved.window === undefined) delete globalThis.window; if (saved.document === undefined) delete globalThis.document; }
+}
+const pkceSession = () => ({ access_token: jwt(nowS() + 3600, 'g1'), token_type: 'bearer', expires_in: 3600, expires_at: nowS() + 3600, refresh_token: 'rt-g', user: { id: 'g1', aud: 'authenticated', email: 'stud@gmail.com' } });
+
+test('supabase-js PKCE: повернення ?code= → обмін (auth_code + code_verifier) → сесія у сховищі, code прибрано з URL, ворота → застосунок', async () => {
+  const st = memStorage(); const reqs = [];
+  const f = async (u, o) => {
+    const url = String(u); reqs.push([url, o && o.body ? JSON.parse(o.body) : null]);
+    if (url.includes('/token?grant_type=pkce')) return json(200, pkceSession());
+    return json(404, {});
+  };
+  // 1) натискання «Увійти через Google» (verifier → сховище), 2) Google → Supabase → «/?code=…»
+  const c1 = mkClient(st, f); await startGoogle(c1, APP); await done(c1);
+  const verifier = st.m.get(AUTH_KEY + '-code-verifier');
+  await inBrowser(APP + '/?code=auth-code-1', async loc => {
+    const ret = authReturn(loc.href);
+    assert.equal(ret.kind, 'code');
+    assert.equal(gateState({ enabled: true, stored: parseStored(st.getItem(AUTH_KEY)), online: true, pending: true }), 'wait');
+    const c = mkClient(st, f);
+    const { error } = await finishOAuthReturn(c);
+    assert.equal(error, null);
+    const ex = reqs.find(r => r[0].includes('/token?grant_type=pkce'));
+    assert.ok(ex, 'обмін коду був');
+    assert.equal(ex[1].auth_code, 'auth-code-1'); assert.equal(ex[1].code_verifier, JSON.parse(verifier), "verifier з цього пристрою");
+    assert.equal(new URL(loc.href).searchParams.has('code'), false, 'supabase-js прибрав code з URL');
+    const stored = parseStored(st.getItem(AUTH_KEY));
+    assert.deepEqual(stored, { email: 'stud@gmail.com', userId: 'g1' });
+    assert.deepEqual(afterExchange({ stored, error, online: true }), { gate: 'app', err: '' });
+    assert.equal(st.m.has(AUTH_KEY + '-code-verifier'), false, 'verifier використано й прибрано');
+    await done(c);
+  });
+});
+test('supabase-js PKCE: ?code= без verifier на цьому пристрої (інше вікно / Safari) → без запиту, без сесії → «Не вдалося завершити вхід»', async () => {
+  const st = memStorage(); const reqs = [];
+  await inBrowser(APP + '/?code=foreign', async loc => {
+    const c = mkClient(st, async u => { reqs.push(String(u)); return json(404, {}); });
+    const { error } = await finishOAuthReturn(c);
+    assert.equal(reqs.some(u => u.includes('grant_type=pkce')), false);
+    const stored = parseStored(st.getItem(AUTH_KEY));
+    assert.equal(stored, null);
+    assert.deepEqual(afterExchange({ stored, error, online: true }), { gate: 'login', err: 'exchange' });
+    assert.equal(cleanAuthUrl(loc.href), '/', 'сторінка сама прибирає code');
+    await done(c);
+  });
+});
+test('supabase-js PKCE: код прострочений / вже використаний (400 JSON) → «Не вдалося завершити вхід»; немає мережі → «Не вдалося зв’язатися»', async () => {
+  for (const [resp, want] of [
+    [() => json(400, { code: 400, error_code: 'flow_state_not_found', msg: 'invalid flow state, no valid flow state found' }), 'exchange'],
+    [() => { throw new TypeError('Failed to fetch'); }, 'unreachable'],
+  ]) {
+    const st = memStorage();
+    const c1 = mkClient(st, async () => json(404, {})); await startGoogle(c1, APP); await done(c1);
+    await inBrowser(APP + '/?code=old', async () => {
+      const c = mkClient(st, async () => resp());
+      const { error } = await finishOAuthReturn(c);
+      assert.ok(error, 'помилка ініціалізації');
+      assert.deepEqual(afterExchange({ stored: parseStored(st.getItem(AUTH_KEY)), error, online: true }), { gate: 'login', err: want });
+      await done(c);
+    });
+  }
+});
+test('supabase-js PKCE: ?error=access_denied → помилка без запитів і без сесії; наявну сесію не видаляє', async () => {
+  const st = memStorage({ [AUTH_KEY]: storedSession(nowS() + 3600) }); const reqs = [];
+  await inBrowser(APP + '/?error=access_denied&error_code=access_denied&error_description=denied', async loc => {
+    assert.deepEqual(authReturn(loc.href), { kind: 'error', err: 'cancelled' });
+    const c = mkClient(st, async u => { reqs.push(String(u)); return json(404, {}); });
+    const { error } = await finishOAuthReturn(c);
+    assert.ok(error);
+    assert.ok(st.m.has(AUTH_KEY), 'невдала спроба входу не виходить з акаунта');
+    assert.equal(reqs.length, 0);
+    await done(c);
+  });
+});
+test('вхід кодом з листа працює й з flowType pkce (verifyOtp повертає сесію)', async () => {
+  const st = memStorage();
+  const c = mkClient(st, async u => (String(u).includes('/verify') ? json(200, pkceSession()) : json(200, {})));
+  assert.deepEqual(await sendCode(c, 'a@b.de'), { ok: true });
+  const r = await verifyCode(c, 'a@b.de', '123456');
+  assert.equal(r.ok, true);
+  assert.equal(parseStored(st.getItem(AUTH_KEY)).userId, 'g1');
   await done(c);
 });
 
