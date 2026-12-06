@@ -115,7 +115,8 @@ function Gate({ children }) {
     let sub = null, live = true, tm = 0;
     const settle = (r, viaTimeout) => {
       if (!live || gateRef.current !== 'wait') return;
-      if (r.gate !== 'app') { setOauthErr(r.err); applyPrefs(readPrefs()); if (!viaTimeout) clearPending(); }
+      // Тайм-аут теж прибирає ?code= з адреси (security L-3): код одноразовий, але в адресі йому робити нічого.
+      if (r.gate !== 'app') { setOauthErr(r.err); applyPrefs(readPrefs()); if (viaTimeout) clearReturnUrl(); else clearPending(); }
       setGate(r.gate);
     };
     if (g === 'wait') tm = setTimeout(() => settle({ gate: online() ? 'login' : 'offline', err: online() ? 'unreachable' : 'offline' }, true), EXCHANGE_TIMEOUT_MS);
