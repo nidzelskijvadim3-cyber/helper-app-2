@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Мій помічник — конфіденційність</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; background: Canvas; color: CanvasText; }
+  main { max-width: 720px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; }
+  h2 { font-size: 20px; margin: 32px 0 8px; }
+  p, li { margin: 0 0 8px; }
+  .muted { opacity: .75; }
+  a { color: LinkText; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Конфіденційність · Datenschutz</h1>
+  <p class="muted">Мій помічник — некомерційний навчальний планер для власника та кількох друзів. Оновлено 6 грудня 2026.</p>
+
+  <h2>Які дані ми отримуємо</h2>
+  <ul>
+    <li>Під час входу через Google — дані профілю Google: e-mail, ім'я, посилання на фото профілю та ідентифікатор акаунта. Пароль від Google ми не бачимо.</li>
+    <li>Під час кожного входу сервіс Supabase Auth записує IP-адресу й тип браузера в журнал входів.</li>
+    <li>Під час входу кодом — лише ваш e-mail.</li>
+    <li>Ваші задачі, події, конспекти та картки зберігаються на вашому пристрої. Якщо ви окремо ввімкнули синхронізацію в налаштуваннях — також у базі даних Supabase в ЄС (Ірландія). Синхронізація поки не пов'язана з акаунтом Google.</li>
+    <li>Запити до Помічника (ШІ) разом із матеріалами, які ви до них додаєте (текст, зображення, задачі), передаються постачальнику ШІ лише для отримання відповіді. Зараз це DeepSeek (Китай, поза ЄС); якщо налаштовано — також Anthropic (США) або Google Gemini (США).</li>
+  </ul>
+
+  <h2>Навіщо</h2>
+  <p>Тільки щоб ви могли увійти й користуватися функціями застосунку. Ми не продаємо дані, не показуємо рекламу і не передаємо дані третім особам, крім технічних постачальників (Supabase — база й вхід, Vercel — хостинг, постачальник ШІ — відповіді Помічника).</p>
+
+  <h2>Видалення</h2>
+  <p>Щоб видалити акаунт і всі дані на сервері, напишіть на <a href="mailto:smashpopular@gmail.com">smashpopular@gmail.com</a>. Дані на пристрої видаляються разом із даними сайту в налаштуваннях браузера.</p>
+
+  <h2>Deutsch (Kurzfassung)</h2>
+  <p>Mein Helfer ist ein nichtkommerzieller Lernplaner. Bei der Anmeldung mit Google erhalten wir Ihre E-Mail-Adresse, Ihren Namen, den Link zum Profilbild und Ihre Google-Konto-ID; Supabase Auth protokolliert IP-Adresse und Browsertyp. Ihre Daten liegen auf Ihrem Gerät und – bei aktivierter Synchronisierung – bei Supabase in der EU (Irland). Anfragen an den KI-Assistenten werden an den KI-Anbieter übermittelt (derzeit DeepSeek, China, außerhalb der EU; ggf. Anthropic oder Google Gemini, USA). Wir verkaufen keine Daten und zeigen keine Werbung. Löschung des Kontos: E-Mail an <a href="mailto:smashpopular@gmail.com">smashpopular@gmail.com</a>.</p>
+
+  <p class="muted"><a href="/">← До застосунку</a></p>
+</main>
+</body>
+</html>

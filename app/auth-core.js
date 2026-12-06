@@ -1,4 +1,5 @@
-// Вхід за кодом з листа (етап 3, ADR-0001, ADR-0009, D-5, D-7): чиста логіка без React і без браузерних API.
+// Вхід через Google (основний) і за кодом з листа (запасний) — етап 3, ADR-0001, ADR-0009, D-5, D-7:
+// чиста логіка без React і без браузерних API (браузерні об'єкти передаються параметрами).
 // Покрито scripts/auth.test.mjs (Node, без мережі; supabase-js — з підміненим fetch).
 
 // Ключ сесії supabase-js у localStorage. Свій, а не типовий sb-<ref>-auth-token: так вихід і очищення пристрою
@@ -20,10 +21,12 @@ export function authConfig(url, key) {
   return { url: u.replace(/\/+$/, ''), key: k };
 }
 
-// Параметри клієнта supabase-js (ТЗ етапу 3): сесія в localStorage, автооновлення токена, без розбору URL
-// (вхід лише кодом, magic link не використовуємо — ADR-0001).
+// Параметри клієнта supabase-js: сесія в localStorage, автооновлення токена.
+// Вхід через Google (рішення CEO, 2026-12-06) — PKCE: після Google Supabase повертає на «/?code=…», і supabase-js
+// під час ініціалізації сам обмінює код на сесію (detectSessionInUrl) — якщо в сховищі є code verifier цього пристрою.
+// Вхід кодом з листа (verifyOtp) від flowType не залежить і працює як раніше.
 export const clientOptions = (storage, fetchImpl) => ({
-  auth: { storageKey: AUTH_KEY, storage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, flowType: 'implicit' },
+  auth: { storageKey: AUTH_KEY, storage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' },
   ...(fetchImpl ? { global: { fetch: fetchImpl } } : {}),
 });
 
@@ -58,9 +61,11 @@ export function parseStored(raw) {
 
 // Ворота (D-3, D-5): без налаштувань — застосунок як раніше; із сесією — застосунок (і офлайн теж);
 // без сесії — лише екран входа, а без мережі — «Потрібен інтернет для першого входу».
-export function gateState({ enabled, stored, online }) {
+// pending — у URL повернення від Google з кодом (?code=…), обмін ще йде: 'wait' (завантаження), а не екран входу.
+export function gateState({ enabled, stored, online, pending = false }) {
   if (!enabled) return 'app';
   if (stored) return 'app';
+  if (pending && online) return 'wait';
   return online ? 'login' : 'offline';
 }
 
@@ -155,6 +160,84 @@ export async function verifyCode(client, email, code) {
     if (!data || !data.session) return { ok: false, error: { code: 'otp_expired', status: 403 } };
     return { ok: true, session: data.session };
   } catch (e) { return { ok: false, error: e }; }
+}
+
+// ---------- Вхід через Google (OAuth, PKCE) ----------
+// Параметри, які Supabase дописує до redirectTo: успіх — ?code=…(&sb_flow_id=…), помилка — ?error=…&error_code=…&error_description=…
+// (буває й у #hash). Після обробки прибираємо їх з адресного рядка, щоб «Оновити» або закладка не повторювали обмін.
+const RETURN_PARAMS = ['code', 'sb_flow_id', 'error', 'error_code', 'error_description', 'state'];
+const HASH_AUTH = ['access_token', 'refresh_token', 'error', 'error_code', 'error_description'];
+function urlParts(href) {
+  let u; try { u = new URL(href); } catch (e) { return null; }
+  return { u, q: u.searchParams, h: new URLSearchParams(u.hash.replace(/^#/, '')) };
+}
+// Що в URL після повернення: { kind: 'none' } | { kind: 'code' } | { kind: 'error', err }.
+// err — ключ тексту (AUTH_ERR в auth.js): 'cancelled' — користувач скасував вхід у Google; 'unavailable' — вхід вимкнено;
+// 'oauth' — інша помилка провайдера.
+export function authReturn(href) {
+  const p = urlParts(href); if (!p) return { kind: 'none' };
+  const get = k => p.q.get(k) || p.h.get(k) || '';
+  const error = get('error'), code = get('error_code'), desc = get('error_description');
+  if (error || code || desc) return { kind: 'error', err: oauthErrorKey(error, code, desc) };
+  if (p.q.get('code')) return { kind: 'code' };
+  return { kind: 'none' };
+}
+export function oauthErrorKey(error, code = '', desc = '') {
+  if (code === 'signup_disabled' || code === 'provider_disabled' || /provider is not enabled|signups not allowed/i.test(desc)) return 'unavailable';
+  if (error === 'access_denied') return 'cancelled';
+  return 'oauth';
+}
+// Адреса без параметрів повернення (для history.replaceState): шлях + решта query + hash, якщо в ньому не було параметрів входу.
+export function cleanAuthUrl(href) {
+  const p = urlParts(href); if (!p) return href;
+  for (const k of RETURN_PARAMS) p.q.delete(k);
+  const qs = p.q.toString();
+  return p.u.pathname + (qs ? '?' + qs : '') + (HASH_AUTH.some(k => p.h.has(k)) ? '' : p.u.hash);
+}
+// Помилка обміну коду на сесію → ключ тексту. Мережеві — як у формі коду (offline / unreachable / server).
+// Решта (немає code verifier — повернулись в іншому браузері чи вікні; код прострочений або вже використаний) — 'exchange'.
+export function classifyExchangeError(err, { online = true } = {}) {
+  if (!err) return 'exchange';
+  const k = classifyAuthError(err, { online, phase: 'send' });
+  return k === 'offline' || k === 'unreachable' || k === 'server' ? k : 'exchange';
+}
+// Дочекатися ініціалізації supabase-js (саме в ній іде обмін ?code= на сесію). initialize() не кидає, але про всяк випадок.
+export async function finishOAuthReturn(client) {
+  try { const r = await client.auth.initialize(); return { error: (r && r.error) || null }; } catch (e) { return { error: e }; }
+}
+// Після обміну ворота вирішують за сховищем: сесія є — застосунок; немає — екран входу з поясненням.
+// Без помилки й без сесії буває, коли code verifier на цьому пристрої відсутній: supabase-js тоді код просто ігнорує.
+export function afterExchange({ stored, error, online }) {
+  if (stored) return { gate: 'app', err: '' };
+  return { gate: online ? 'login' : 'offline', err: classifyExchangeError(error, { online }) };
+}
+
+// Почати вхід через Google. supabase-js кладе code verifier у сховище (helper-auth-code-verifier…) і сам переходить
+// на <Supabase>/auth/v1/authorize?provider=google… у тому ж вікні (window.location.assign, без popup).
+// redirectTo — корінь застосунку: start_url PWA і єдина адреса, яку SW кешує як оболонку (з query — не кешує).
+export async function startGoogle(client, origin) {
+  try {
+    const { data, error } = await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: origin + '/' } });
+    return error ? { ok: false, error } : { ok: true, url: (data && data.url) || '' };
+  } catch (e) { return { ok: false, error: e }; }
+}
+
+// Мітка «пішли на Google о …» (мс): лише за нею PWA знає, що повернення мало принести сесію.
+export const OAUTH_KEY = 'helper-auth-oauth';
+export const OAUTH_PENDING_MS = 10 * 60 * 1000; // через 10 хв мітка вже нічого не означає
+export const SAFARI_HINT_MS = 20 * 1000;
+// Запущено як встановлений застосунок (екран «Додому»). iOS: navigator.standalone; інші — display-mode.
+export function isStandalone(nav, matchMedia) {
+  if (nav && nav.standalone === true) return true;
+  try { return !!(matchMedia && matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
+}
+// iOS PWA (не перевірено на пристрої): перехід на accounts.google.com може відкритися у вбудованому Safari, і сесія
+// не повернеться в PWA. Підказку показуємо, якщо застосунок запущено standalone, вхід через Google почато (мітка свіжа),
+// а через 20 с після «повернення» (завантаження екрана, повернення у вкладку, натискання кнопки) сесії так і немає.
+export function showSafariHint({ standalone, pendingAt, returnedAt, now, signedIn = false }) {
+  if (!standalone || signedIn || !pendingAt || !returnedAt) return false;
+  if (now - pendingAt > OAUTH_PENDING_MS) return false;
+  return now - returnedAt >= SAFARI_HINT_MS;
 }
 
 // ---------- Вихід: очищення пристрою (ADR-0001 п. 5, ADR-0009 п. 5) ----------

@@ -224,6 +224,26 @@ test('навігація: 404, редирект і інший шлях не пе
   }
 });
 
+test('навігація: «/?code=…» (повернення з Google) і «/?error=…» — network-first, оболонку не перезаписують і під своїм ключем не кешуються', async () => {
+  for (const path of ['/?code=abc-123', '/?code=abc&sb_flow_id=f1', '/?error=access_denied&error_description=x', '/?x=1']) {
+    const sw = loadSw({ cachesInit: withShell(), fetchImpl: () => mk('<html>with-code</html>') });
+    const ev = navEvent(path);
+    sw.handlers.fetch(ev);
+    const res = await ev.responded;
+    assert.equal(await res.text(), '<html>with-code</html>', 'відповідь мережі: ' + path);
+    assert.equal(sw.calls.fetched[0], path, 'запит пішов у мережу з query');
+    const shell = sw.store.get(SHELL_NAME);
+    assert.equal(await shell.get('/').clone().text(), '<html>cached</html>', 'оболонка не змінилась: ' + path);
+    assert.deepEqual([...shell.keys()], ['/'], 'адреса з кодом не потрапила в кеш: ' + path);
+  }
+});
+test('навігація: «/?code=…» без мережі → оболонка з кешу (код у URL лишається, обмін зробить сторінка)', async () => {
+  const sw = loadSw({ cachesInit: withShell(), fetchImpl: () => { throw new TypeError('Failed to fetch'); } });
+  const ev = navEvent('/?code=abc');
+  sw.handlers.fetch(ev);
+  assert.equal(await (await ev.responded).text(), '<html>cached</html>');
+});
+
 /* ─────────── Статика ─────────── */
 test('cache-first: помилкові й чужі (opaque) відповіді не кешуються, успішна — кешується', async () => {
   const STATIC = 'mp-static-r1-abc123';

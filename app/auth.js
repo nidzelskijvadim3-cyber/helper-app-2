@@ -1,9 +1,10 @@
 'use client';
-// Етап 3: вхід за кодом з листа, ворота, розділ «Акаунт». Логіка — auth-core.js (покрита тестами), тут — React і браузер.
+// Етап 3: вхід через Google (основний) і кодом з листа (запасний), ворота, розділ «Акаунт». Логіка — auth-core.js (покрита тестами), тут — React і браузер.
 import { useState, useEffect, useReducer, useRef, useCallback, createContext, useContext } from 'react';
 import { t as tr, tf, setLang } from './i18n';
 import { authEnabled, getSupa, readStored } from './supa';
-import { gateState, gateAfterEvent, otpReducer, otpInit, classifyAuthError, sendCode, verifyCode, resendLeft, cleanCode, validEmail, CODE_LEN, signOutKeys, dbsToWipe, WIPE_ON_SIGNOUT, AUTH_KEY, OWNER_KEY, ownerOnSignIn, storageEvent } from './auth-core';
+import { gateState, gateAfterEvent, otpReducer, otpInit, classifyAuthError, sendCode, verifyCode, resendLeft, cleanCode, validEmail, CODE_LEN, signOutKeys, dbsToWipe, WIPE_ON_SIGNOUT, AUTH_KEY, OWNER_KEY, ownerOnSignIn, storageEvent,
+  authReturn, cleanAuthUrl, finishOAuthReturn, afterExchange, startGoogle, OAUTH_KEY, isStandalone, showSafariHint } from './auth-core';
 import { closeDb } from './store';
 
 const LANG_KEY = 'helper-auth-lang';
@@ -24,7 +25,22 @@ const AUTH_ERR = {
   captcha: "Не вдалося пройти перевірку. Спробуйте ще раз.",
   unavailable: "Вхід зараз недоступний. Спробуйте пізніше.",
   unknown: "Не вдалося увійти. Спробуйте ще раз.",
+  // Вхід через Google
+  cancelled: "Вхід через Google скасовано. Спробуйте ще раз, коли будете готові.",
+  oauth: "Google не підтвердив вхід. Спробуйте ще раз.",
+  exchange: "Не вдалося завершити вхід. Почніть ще раз у цьому самому вікні.",
 };
+// Обмін ?code= на сесію довше за це — показуємо екран входу з помилкою мережі (якщо обмін таки завершиться, SIGNED_IN пустить у застосунок).
+const EXCHANGE_TIMEOUT_MS = 20000;
+
+// Прибрати ?code= / ?error= з адресного рядка (supabase-js прибирає code лише після успішного обміну).
+function clearReturnUrl() {
+  try {
+    const cur = location.pathname + location.search + location.hash, c = cleanAuthUrl(location.href);
+    if (c !== cur) history.replaceState(history.state, '', c);
+  } catch (e) {}
+}
+const clearPending = () => { try { localStorage.removeItem(OAUTH_KEY); } catch (e) {} };
 
 const online = () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false);
 
@@ -73,6 +89,7 @@ function Gate({ children }) {
   // 'boot' — до першого ефекту (SSR і гідратація однакові), далі 'app' | 'login' | 'offline'
   const [gate, setGate] = useState('boot');
   const [notice, setNotice] = useState('');
+  const [oauthErr, setOauthErr] = useState(''); // ключ AUTH_ERR після невдалого повернення від Google
   const [email, setEmail] = useState('');
   const [prefs, setPrefs] = useState(null);
   const gateRef = useRef('boot'); gateRef.current = gate;
@@ -86,13 +103,36 @@ function Gate({ children }) {
   useEffect(() => {
     const p = readPrefs(); setPrefs(p);
     const st = readStored(); setEmail(st ? st.email : '');
-    const g = gateState({ enabled: true, stored: st, online: online() });
+    // Повернення від Google: ?code= — обмін іде в supabase-js під час ініціалізації, поки що «завантаження»;
+    // ?error= — одразу екран входу з поясненням.
+    const ret = authReturn(window.location.href);
+    if (ret.kind === 'error') { setOauthErr(ret.err); clearReturnUrl(); clearPending(); }
+    const pending = ret.kind === 'code';
+    const g = gateState({ enabled: true, stored: st, online: online(), pending });
     if (g !== 'app') applyPrefs(p);
     setGate(g);
     // Клієнт запускається одразу: з ним працює автооновлення токена. Мережева помилка оновлення сесію не видаляє.
-    let sub = null, live = true;
+    let sub = null, live = true, tm = 0;
+    const settle = (r, viaTimeout) => {
+      if (!live || gateRef.current !== 'wait') return;
+      // За тайм-аутом ?code= лишаємо в адресі: supabase-js ще може його обміняти, і тоді SIGNED_IN пустить у застосунок
+      // (рев'ю minor 1 важливіше за security L-3: код одноразовий і без verifier цього браузера марний).
+      if (r.gate !== 'app') { setOauthErr(r.err); applyPrefs(readPrefs()); if (!viaTimeout) clearPending(); }
+      setGate(r.gate);
+    };
+    if (g === 'wait') tm = setTimeout(() => settle({ gate: online() ? 'login' : 'offline', err: online() ? 'unreachable' : 'offline' }, true), EXCHANGE_TIMEOUT_MS);
     getSupa().then(sb => {
       if (!sb || !live) return;
+      if (pending) {
+        finishOAuthReturn(sb).then(({ error }) => {
+          if (!live) return;
+          clearReturnUrl();
+          const now = readStored(); setEmail(now ? now.email : '');
+          const r = afterExchange({ stored: now, error, online: online() });
+          if (r.gate === 'app' && !st) rememberOwner(); // новий вхід (ідемпотентно: власника не перезаписує)
+          settle(r);
+        });
+      }
       const r = sb.auth.onAuthStateChange(event => {
         // Без викликів supabase у самому колбеку (рекомендація supabase-js) — лише читаємо сховище.
         setTimeout(() => {
@@ -104,7 +144,9 @@ function Gate({ children }) {
         }, 0);
       });
       sub = r && r.data && r.data.subscription;
-    }).catch(() => {}); // чанк не завантажився офлайн — сесія у сховищі все одно пускає в застосунок
+    }).catch(() => { // чанк не завантажився офлайн — сесія у сховищі все одно пускає в застосунок
+      if (pending) settle({ gate: online() ? 'login' : 'offline', err: online() ? 'unreachable' : 'offline' });
+    });
     const onOnline = () => { if (gateRef.current === 'offline') recheck(); };
     // R-4: вихід або вхід в іншій вкладці. Подія storage приходить лише в інші вкладки; оновлення токена теж пише ключ —
     // тоді сесія є, і ворота лишаються в застосунку. Не покладаємось на BroadcastChannel supabase-js: якщо signOut
@@ -118,7 +160,7 @@ function Gate({ children }) {
     };
     window.addEventListener('online', onOnline);
     window.addEventListener('storage', onStorage);
-    return () => { live = false; window.removeEventListener('online', onOnline); window.removeEventListener('storage', onStorage); if (sub) sub.unsubscribe(); };
+    return () => { live = false; clearTimeout(tm); window.removeEventListener('online', onOnline); window.removeEventListener('storage', onStorage); if (sub) sub.unsubscribe(); };
   }, [recheck]);
 
   const signOut = useCallback(async () => {
@@ -132,10 +174,14 @@ function Gate({ children }) {
     window.location.reload();
   }, []);
 
+  // Увійшли (будь-яким шляхом, зокрема через іншу вкладку) — мітка «пішли на Google» більше не потрібна.
+  useEffect(() => { if (gate === 'app') clearPending(); }, [gate]);
+
   if (gate === 'boot') return <div className="auth-boot" aria-busy="true" />;
+  if (gate === 'wait') return <main className="auth" aria-busy="true"><p className="auth-p auth-wait" role="status">{tr("Завершуємо вхід…")}</p></main>;
   if (gate === 'app') return <AuthCtx.Provider value={{ enabled: true, email, signOut }}>{children}</AuthCtx.Provider>;
-  return <AuthScreen gate={gate} notice={notice} prefs={prefs || readPrefs()} onPrefs={p => { setPrefs(p); applyPrefs(p); try { localStorage.setItem(LANG_KEY, p.lang); } catch (e) {} }}
-    onRetry={() => { recheck(); }} onDone={() => { setNotice(''); rememberOwner(); recheck(); }} />;
+  return <AuthScreen gate={gate} notice={notice} oauthErr={oauthErr} prefs={prefs || readPrefs()} onPrefs={p => { setPrefs(p); applyPrefs(p); try { localStorage.setItem(LANG_KEY, p.lang); } catch (e) {} }}
+    onRetry={() => { recheck(); }} onDone={() => { setNotice(''); setOauthErr(''); rememberOwner(); recheck(); }} />;
 }
 
 // R-2: хто власник даних на цьому пристрої (підготовка до етапу 4, див. ownerOnSignIn). Поведінку етапу 3 не змінює.
@@ -153,7 +199,7 @@ function rememberOwner() {
 
 // ---------- Екран входу ----------
 // Мову модуля i18n виставляє applyPrefs (під час переходу на цей екран і при перемиканні UA/DE), не рендер (N-1).
-function AuthScreen({ gate, notice, prefs, onPrefs, onRetry, onDone }) {
+function AuthScreen({ gate, notice, oauthErr, prefs, onPrefs, onRetry, onDone }) {
   const langSw = <div className="seg auth-lang" role="group" aria-label="Мова / Sprache">{[['uk', 'UA'], ['de', 'DE']].map(([k, n]) =>
     <button key={k} lang={k} className={prefs.lang === k ? 'on' : ''} aria-pressed={prefs.lang === k} aria-label={k === 'uk' ? 'Українська' : 'Deutsch'} onClick={() => onPrefs({ ...prefs, lang: k })}>{n}</button>)}</div>;
   return <main className="auth" lang={prefs.lang === 'de' ? 'de' : 'uk'}>
@@ -162,7 +208,7 @@ function AuthScreen({ gate, notice, prefs, onPrefs, onRetry, onDone }) {
       <div className="auth-logo" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="3" width="16" height="18" rx="3" /><path d="M8 8h8M8 12h8M8 16h5" /></svg>
       </div>
-      {gate === 'offline' ? <OfflineFirst onRetry={onRetry} /> : <OtpForm notice={notice} onDone={onDone} />}
+      {gate === 'offline' ? <OfflineFirst onRetry={onRetry} /> : <SignIn notice={notice} oauthErr={oauthErr} onDone={onDone} />}
     </div>
   </main>;
 }
@@ -179,10 +225,82 @@ function OfflineFirst({ onRetry }) {
   </section>;
 }
 
-function OtpForm({ notice, onDone }) {
+// Офіційний знак Google «G» (кольоровий, з брендбуку Sign in with Google).
+const GoogleG = () => <svg className="gsi-g" viewBox="0 0 48 48" width="20" height="20" aria-hidden="true" focusable="false">
+  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+  <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+  <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+</svg>;
+
+// iOS PWA (не перевірено на пристрої): якщо після повернення з Google сесії немає 20 с — підказка відкрити сайт у Safari.
+// «Повернення» — показ екрана, повернення у вкладку (visibilitychange / pageshow) або натискання кнопки.
+function useSafariHint() {
+  const [show, setShow] = useState(false);
+  const back = useRef(0);
+  const tick = useCallback(() => {
+    let pendingAt = 0; try { pendingAt = Number(localStorage.getItem(OAUTH_KEY)) || 0; } catch (e) {}
+    const standalone = isStandalone(navigator, window.matchMedia ? q => window.matchMedia(q) : null);
+    setShow(showSafariHint({ standalone, pendingAt, returnedAt: back.current, now: Date.now(), signedIn: !!readStored() }));
+  }, []);
+  useEffect(() => {
+    if (!isStandalone(navigator, window.matchMedia ? q => window.matchMedia(q) : null)) return undefined;
+    back.current = Date.now();
+    const onBack = () => { if (document.visibilityState === 'visible') { back.current = Date.now(); tick(); } };
+    const iv = setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', onBack); window.addEventListener('pageshow', onBack);
+    return () => { clearInterval(iv); document.removeEventListener('visibilitychange', onBack); window.removeEventListener('pageshow', onBack); };
+  }, [tick]);
+  return { show, mark: () => { back.current = Date.now(); setShow(false); } };
+}
+
+function SignIn({ notice, oauthErr, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(oauthErr || '');
+  const [otpOpen, setOtpOpen] = useState(false); // форму коду монтуємо при першому розгортанні (тоді й фокус у поле адреси)
+  const hint = useSafariHint();
+  const headRef = useRef(null);
+  useEffect(() => { if (headRef.current) headRef.current.focus({ preventScroll: true }); }, []);
+  // Сторінку повернули кнопкою «Назад» (bfcache) або перехід не відбувся — кнопка знову доступна.
+  useEffect(() => {
+    if (!busy) return undefined;
+    const reset = () => setBusy(false);
+    const tm = setTimeout(reset, 8000);
+    window.addEventListener('pageshow', reset);
+    return () => { clearTimeout(tm); window.removeEventListener('pageshow', reset); };
+  }, [busy]);
+
+  const google = async () => {
+    if (busy) return;
+    setErr(''); setBusy(true); hint.mark();
+    try { localStorage.setItem(OAUTH_KEY, String(Date.now())); } catch (e) {}
+    const sb = await getSupa().catch(e => e);
+    // supabase-js сам переходить на сторінку Google у цьому ж вікні (window.location.assign).
+    const r = sb instanceof Error ? { ok: false, error: sb } : await startGoogle(sb, window.location.origin);
+    if (!r.ok) { clearPending(); setBusy(false); setErr(classifyAuthError(r.error, { online: online(), phase: 'send' })); }
+  };
+
+  return <section aria-labelledby="auth-h">
+    <h1 className="auth-h" id="auth-h" tabIndex={-1} ref={headRef}>{tr("Вхід")}</h1>
+    {notice === 'ended' && <p className="auth-note" role="status">{tr("Сесія завершилась. Увійдіть знову — дані на цьому пристрої збережено.")}</p>}
+    <p className="auth-p">{tr("Увійдіть через свій акаунт Google — окремий пароль не потрібен. Якщо акаунта в застосунку ще немає, його буде створено.")}</p>
+    <button type="button" className="gsi" onClick={google} disabled={busy} aria-describedby={err ? 'auth-gerr' : undefined}>
+      <GoogleG /><span>{busy ? tr("Переходимо до Google…") : tr("Увійти через Google")}</span>
+    </button>
+    {err ? <p className="hint err auth-err" id="auth-gerr" role="alert">{tr(AUTH_ERR[err] || AUTH_ERR.unknown)}</p> : null}
+    {hint.show && <p className="auth-note auth-hint" role="status">{tr("Відкрийте сайт у Safari, увійдіть там, потім відкрийте застосунок з екрана «Додому».")}</p>}
+    <details className="auth-more" onToggle={e => { if (e.currentTarget.open) setOtpOpen(true); }}>
+      <summary>{tr("Увійти кодом з пошти")}</summary>
+      {otpOpen && <OtpForm onDone={onDone} />}
+    </details>
+  </section>;
+}
+
+// Запасний вхід кодом з листа (згорнутий під кнопкою Google). Код лишається робочим — може знадобитися, коли запрацює пошта.
+function OtpForm({ onDone }) {
   const [s, dispatch] = useReducer(otpReducer, otpInit);
   const [now, setNow] = useState(() => Date.now());
-  const emailRef = useRef(null), codeRef = useRef(null), headRef = useRef(null);
+  const emailRef = useRef(null), codeRef = useRef(null);
   const left = resendLeft(s.sentAt, now);
 
   useEffect(() => { if (s.step === 'email' && emailRef.current) emailRef.current.focus({ preventScroll: true }); }, [s.step]);
@@ -214,9 +332,7 @@ function OtpForm({ notice, onDone }) {
   const errId = 'auth-err';
   const errP = s.err ? <p className="hint err auth-err" id={errId} role="alert">{tr(AUTH_ERR[s.err] || AUTH_ERR.unknown)}</p> : null;
 
-  if (s.step === 'email') return <section aria-labelledby="auth-h">
-    <h1 className="auth-h" id="auth-h" ref={headRef}>{tr("Вхід")}</h1>
-    {notice === 'ended' && <p className="auth-note" role="status">{tr("Сесія завершилась. Увійдіть знову — дані на цьому пристрої збережено.")}</p>}
+  if (s.step === 'email') return <div className="auth-otp">
     <p className="auth-p">{tr("Надішлемо код на пошту — пароль не потрібен. Якщо акаунта ще немає, його буде створено.")}</p>
     <form noValidate onSubmit={e => { e.preventDefault(); send(false); }}>
       <label className="flab" htmlFor="auth-email">{tr("Електронна пошта")}</label>
@@ -225,10 +341,10 @@ function OtpForm({ notice, onDone }) {
       {errP}
       <button type="submit" className="btn-a big auth-go" disabled={s.busy || !s.email.trim()}>{s.busy ? tr("Надсилаю…") : tr("Надіслати код")}</button>
     </form>
-  </section>;
+  </div>;
 
-  return <section aria-labelledby="auth-h">
-    <h1 className="auth-h" id="auth-h">{tr("Введіть код")}</h1>
+  return <section className="auth-otp" aria-labelledby="auth-code-t">
+    <h2 className="auth-h2" id="auth-code-t">{tr("Введіть код")}</h2>
     <p className="auth-p">{(() => { const [a, b] = tr("Ми надіслали 6-значний код на {email}.").split('{email}'); return <>{a}<b className="auth-mail">{s.email}</b>{b}</>; })()}</p>
     <form noValidate onSubmit={e => { e.preventDefault(); verify(); }}>
       <label className="flab" htmlFor="auth-code">{tr("Код з листа")}</label>
