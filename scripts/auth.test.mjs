@@ -180,10 +180,11 @@ test('повна очистка (вимкнена до етапу 4): дані �
 });
 
 test('вихід до етапу 4 (рішення CTO): прибирається лише сесія, дані лишаються', () => {
-  assert.equal(WIPE_ON_SIGNOUT, false);
+  assert.equal(WIPE_ON_SIGNOUT, true);
   const keys = ['helper-next', 'helper-next:ab', 'helper-docs', 'helper-ics', 'helper-pass', AUTH_KEY, 'helper-auth-lang', 'other-app'];
-  assert.deepEqual(signOutKeys(keys), [AUTH_KEY]);
-  assert.deepEqual(signOutKeys(['helper-next']), [], 'без сесії нічого не видаляємо');
+  assert.deepEqual(signOutKeys(keys, false), [AUTH_KEY]);
+  assert.deepEqual(signOutKeys(keys), keysToWipe(keys));
+  assert.deepEqual(signOutKeys(['helper-next'], false), [], 'без сесії нічого не видаляємо');
   assert.deepEqual(signOutKeys(keys, true), keysToWipe(keys), 'повна очистка (етап 4) — за прапорцем');
 });
 

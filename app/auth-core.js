@@ -246,7 +246,8 @@ export function showSafariHint({ standalone, pendingAt, returnedAt, now, signedI
 // Рішення CTO (2026-12-05): до етапу 4 вихід прибирає лише сесію, дані на пристрої лишаються —
 // інакше видалялися б дані, яких ще немає на сервері (синхронізації нового акаунта поки немає).
 // TODO(етап 4): вмикати повну очистку після синхронізації.
-export const WIPE_ON_SIGNOUT = false;
+// Етап 4 (2026-12-06): синхронізація з акаунтом є — вихід синхронізує (AccountCard) і очищає пристрій.
+export const WIPE_ON_SIGNOUT = true;
 // Які ключі localStorage прибрати під час виходу: з повною очисткою — усі дані застосунку, без неї — лише сесію.
 export const signOutKeys = (keys, wipe = WIPE_ON_SIGNOUT) => (wipe ? keysToWipe(keys) : keys.filter(k => k === AUTH_KEY));
 const KEEP = new Set(['helper-sw', 'helper-sw-warm', 'helper-auth-lang']);

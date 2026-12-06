@@ -1469,6 +1469,16 @@ export const DE = {
  "Старий акаунт синхронізації": "Altes Sync-Konto",
  "До перенесення даних в акаунт (наступне оновлення) синхронізація працює як раніше — через імʼя та пароль.": "Bis die Daten ins Konto übertragen werden (nächstes Update), funktioniert die Synchronisierung wie bisher – mit Name und Passwort.",
  // Вхід через Google (app/auth.js)
+ // Хмарна синхронізація й вихід (етап 4)
+ "Дані синхронізуються автоматично між усіма пристроями, де ви увійшли в цей акаунт.": "Die Daten werden automatisch zwischen allen Geräten synchronisiert, auf denen du mit diesem Konto angemeldet bist.",
+ "Увійдіть знову, щоб синхронізувати.": "Melde dich erneut an, um zu synchronisieren.",
+ "На цьому пристрої дані іншого акаунта. Синхронізацію зупинено, щоб не змішати їх.": "Auf diesem Gerät sind Daten eines anderen Kontos. Die Synchronisierung ist gestoppt, damit sie nicht vermischt werden.",
+ "{n} запис не збережено на сервері (завеликий або ліміт).": "{n} Eintrag wurde nicht auf dem Server gespeichert (zu groß oder Limit erreicht).",
+ "{n} записів не збережено на сервері (завеликі або ліміт).": "{n} Einträge wurden nicht auf dem Server gespeichert (zu groß oder Limit erreicht).",
+ "Не вдалося синхронізувати.": "Synchronisierung fehlgeschlagen.",
+ "Зміни, яких ще немає на сервері, буде втрачено разом із даними на цьому пристрої. Збережіть копію або вийдіть пізніше, коли буде мережа.": "Änderungen, die noch nicht auf dem Server sind, gehen mit den Daten auf diesem Gerät verloren. Speichere eine Sicherung oder melde dich später ab, wenn du Netz hast.",
+ "Спершу дані буде синхронізовано, потім видалено з цього пристрою. Після входу вони повернуться з сервера.": "Zuerst werden die Daten synchronisiert, dann von diesem Gerät gelöscht. Nach der Anmeldung kommen sie vom Server zurück.",
+ "Все одно вийти": "Trotzdem abmelden",
  "Увійти через Google": "Mit Google anmelden",
  "Переходимо до Google…": "Weiter zu Google…",
  "Увійдіть через свій акаунт Google — окремий пароль не потрібен. Якщо акаунта в застосунку ще немає, його буде створено.": "Melde dich mit deinem Google-Konto an – ein extra Passwort brauchst du nicht. Wenn du in der App noch kein Konto hast, wird es angelegt.",

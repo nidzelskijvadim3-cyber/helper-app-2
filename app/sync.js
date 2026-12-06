@@ -83,6 +83,48 @@ export async function runSync({ getState, setState, api, meta, docs, now = Date.
   return { pulled, pushed: out.length };
 }
 
+// ---------- Хмарна синхронізація (етап 4): Supabase RPC sync_pull / sync_push від імені користувача ----------
+// Права перевіряє RLS (user_id = auth.uid()), тож ключів, крім сесії входу, не потрібно.
+// Свій знімок і курсор: srv у Supabase не сумісні з курсором старого /api/sync.
+const cloudMeta = uid => {
+  const key = 'helper-csync:' + String(uid).slice(0, 16);
+  return {
+    get: () => { try { return JSON.parse(localStorage.getItem(key) || '{}'); } catch (e) { return {}; } },
+    set: o => { try { localStorage.setItem(key, JSON.stringify(o)); } catch (e) {} },
+  };
+};
+export const getCloudMeta = uid => cloudMeta(uid).get();
+// supabase-js не кидає, а повертає { error }; збій fetch виглядає як повідомлення TypeError → позначаємо 'net'.
+export const rpcErr = error => {
+  const msg = String((error && (error.message || error.details)) || 'Sync error');
+  const e = new Error(msg);
+  if (/failed to fetch|load failed|networkerror|network error|fetch failed/i.test(msg)) e.code = 'net';
+  else if (error && (error.code === 'PGRST301' || error.code === '42501' || /jwt|not_authenticated/i.test(msg))) e.code = 401;
+  return e;
+};
+export function cloudApi(sb, rejected = []) {
+  return async body => {
+    if (body.action === 'pull') {
+      const { data, error } = await sb.rpc('sync_pull', { since: body.since || 0, lim: 200 });
+      if (error) throw rpcErr(error);
+      return data || {};
+    }
+    if (body.action === 'push') {
+      const { data, error } = await sb.rpc('sync_push', { records: body.records });
+      if (error) throw rpcErr(error);
+      if (data && Array.isArray(data.rejected)) rejected.push(...data.rejected);
+      return data || {};
+    }
+    throw new Error('unknown action');
+  };
+}
+export async function syncCloud({ getState, setState, sb, userId }) {
+  const rejected = [];
+  const r = await runSync({ getState, setState, api: cloudApi(sb, rejected), meta: cloudMeta(userId), docs: store });
+  if (r.pulled) { try { window.dispatchEvent(new Event('docs-changed')); } catch (e) {} }
+  return { ...r, rejected };
+}
+
 export async function syncNow({ getState, setState, pass }) {
   const r = await runSync({ getState, setState, api: b => httpApi(b, pass), meta: metaIO, docs: store });
   if (r.pulled) { try { window.dispatchEvent(new Event('docs-changed')); } catch (e) {} }

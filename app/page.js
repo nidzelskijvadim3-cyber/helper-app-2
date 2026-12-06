@@ -4,7 +4,9 @@ import { createPortal } from 'react-dom';
 import Materials, { bridge, listDocs, putDoc, delDoc, newDoc, shrink, reparentDocs, docMaterial, materialOf, TEXT_PAGES, PALETTE_C, SOLID, colorKey } from './docs';
 import { FolderGlyph, FOLDER_COLORS, FICONS, LineIcon, isHex } from './folder-icons';
 import { canMoveFolder, folderPath } from './lib';
-import { syncNow, syncStatus, getSyncMeta, setSyncOn } from './sync';
+import { syncNow, syncStatus, getSyncMeta, setSyncOn, syncCloud, getCloudMeta } from './sync';
+import { getSupa, readStored } from './supa';
+import { OWNER_KEY } from './auth-core';
 import { nsKey, listAccounts, getActiveId, setActiveId, addAccount, activeAccount, deriveAccountId, validateCredentials } from './accounts';
 import { t as tr, tf, tfp, loc, setLang, getLang, plural } from './i18n';
 import Assistant, { migrateChats, AiPanel } from './assistant';
@@ -345,7 +347,7 @@ function App() {
       if (s.start) setStart(s.start);
       // міграція cap → studyMax, start → dayWin (один раз; старі поля лишаються для старих версій застосунку)
       if (s.day) setDayS(normDay(s.day)); else { setDayS(migrateDay(s.cap, s.start)); if ((s.items || []).length) setMigr(true); }
-      if (s.cards) setCards(s.cards); if (s.notes) setNotes(s.notes); if (s.tests) setTests(s.tests); { const sm = getSyncMeta(); setSy(x => ({ ...x, on: !!sm.on, last: sm.last || 0 })); } if (s.folders) setFolders(s.folders.map(f => ({ parent: '', ...f }))); if (s.ui) setUi({ ...UI0, ...s.ui });
+      if (s.cards) setCards(s.cards); if (s.notes) setNotes(s.notes); if (s.tests) setTests(s.tests); { const cu = auth.enabled && readStored(); const sm = cu ? getCloudMeta(cu.userId) : getSyncMeta(); setSy(x => ({ ...x, on: cu ? true : !!sm.on, last: sm.last || 0 })); } if (s.folders) setFolders(s.folders.map(f => ({ parent: '', ...f }))); if (s.ui) setUi({ ...UI0, ...s.ui });
     } catch (e) {}
     // вид Плану запам'ятовується; перший запуск: iPad альбом → Тиждень, телефон і портрет → День (структура §3.1, гіпотеза H2)
     try { const v = localStorage.getItem(PV_KEY); if (VIEWS.some(([k]) => k === v)) setPv(v); else setPv(window.innerWidth >= 1024 && window.innerWidth > window.innerHeight ? 'week' : 'day'); } catch (e) {}
@@ -459,16 +461,32 @@ function App() {
   // Офлайн: мережеву помилку позначає sync.js (code 'net', app/neterr.js) — показуємо людський текст і не фарбуємо статус у «помилку».
   // Будь-яка інша помилка (зокрема TypeError із коду синхронізації) лишається помилкою з червоною крапкою.
   const SYNC_OFF = "Немає мережі. Синхронізація продовжиться, щойно з’явиться зв’язок.";
-  const syncErr = e => (e.code === 401 ? tr("Невірний пароль") : e.code === 503 ? tr("Сервер синхронізації не налаштований. Див. інструкцію.") : isNetErr(e) ? tr(SYNC_OFF) : (e.message || 'Error'));
+  const syncErr = e => (e.code === 401 ? (auth.enabled ? tr("Увійдіть знову, щоб синхронізувати.") : tr("Невірний пароль")) : e.code === 503 ? tr("Сервер синхронізації не налаштований. Див. інструкцію.") : isNetErr(e) ? tr(SYNC_OFF) : (e.message || 'Error'));
   const runSync = async ({ manual = false } = {}) => {
-    if (syncing.current) return;
+    if (syncing.current) return false;
     // автозапуск без мережі пропускаємо (подія 'online' сама запустить синхронізацію);
     // ручний запуск пробує завжди: navigator.onLine на iOS ненадійний
-    if (!manual && typeof navigator !== 'undefined' && navigator.onLine === false) { setSy(s => ({ ...s, state: 'offline', msg: tr(SYNC_OFF) })); return; }
+    if (!manual && typeof navigator !== 'undefined' && navigator.onLine === false) { setSy(s => ({ ...s, state: 'offline', msg: tr(SYNC_OFF) })); return false; }
     syncing.current = true; setSy(s => ({ ...s, state: 'syncing', msg: '' }));
-    try { await syncNow({ getState: () => stRef.current, setState: applySync, pass: localStorage.getItem('helper-pass') || '' }); setSy(s => ({ ...s, state: 'idle', last: Date.now(), msg: '' })); }
+    let ok = false;
+    try {
+      let warn = '';
+      if (auth.enabled) {
+        // Хмара (етап 4): дані акаунта Google. Лише якщо локальні дані належать цьому ж користувачу (helper-auth-owner),
+        // інакше чужі задачі й документи потрапили б в акаунт.
+        const cu = readStored(); if (!cu) throw Object.assign(new Error('no session'), { code: 401 });
+        let owner = ''; try { owner = localStorage.getItem(OWNER_KEY) || ''; } catch (e) {}
+        if (owner && owner !== cu.userId) throw new Error(tr("На цьому пристрої дані іншого акаунта. Синхронізацію зупинено, щоб не змішати їх."));
+        if (!owner) { try { localStorage.setItem(OWNER_KEY, cu.userId); } catch (e) {} }
+        const sb = await getSupa(); if (!sb) throw new Error(tr("Сервер синхронізації не налаштований. Див. інструкцію."));
+        const r = await syncCloud({ getState: () => stRef.current, setState: applySync, sb, userId: cu.userId });
+        if (r.rejected.length) warn = tfp(r.rejected.length, ["{n} запис не збережено на сервері (завеликий або ліміт).", "{n} записи не збережено на сервері (завеликі або ліміт).", "{n} записів не збережено на сервері (завеликі або ліміт)."]);
+      } else await syncNow({ getState: () => stRef.current, setState: applySync, pass: localStorage.getItem('helper-pass') || '' });
+      setSy(s => ({ ...s, state: 'idle', last: Date.now(), msg: warn })); ok = true;
+    }
     catch (e) { setSy(s => ({ ...s, state: syncStateOf(e), msg: syncErr(e) })); }
     syncing.current = false;
+    return ok;
   };
   const toggleSync = async () => {
     if (sy.on) { setSyncOn(false); setSy(s => ({ ...s, on: false })); return; }
@@ -1535,7 +1553,8 @@ function App() {
           <div className="sub" style={{ marginBottom: 10 }}>{sy.on ? tr("Увімкнено") : tr("Вимкнено")}{sy.last ? ', ' + tr("остання синхронізація") + ': ' + new Date(sy.last).toLocaleString(loc(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</div>
           {sy.msg && <div className="sub" role="alert" style={{ color: 'var(--wn)', marginBottom: 10 }}>{sy.msg}</div>}
           <button className="btn2" onClick={() => { if (sy.on) runSync({ manual: true }); else toggleSync(); }} disabled={sy.state === 'syncing'}>{sy.state === 'syncing' ? tr("Синхронізую…") : tr("Синхронізувати зараз")}</button>
-          <button className={'tg' + (sy.on ? ' on' : '')} aria-pressed={sy.on} onClick={toggleSync}><span>{tr("Автосинхронізація")}</span><b>{sy.on ? '✓' : ''}</b></button></div>;
+          {auth.enabled ? <p className="hint" style={{ margin: '10px 0 0' }}>{tr("Дані синхронізуються автоматично між усіма пристроями, де ви увійшли в цей акаунт.")}</p>
+            : <button className={'tg' + (sy.on ? ' on' : '')} aria-pressed={sy.on} onClick={toggleSync}><span>{tr("Автосинхронізація")}</span><b>{sy.on ? '✓' : ''}</b></button>}</div>;
         /* резервна копія: один JSON-файл (записи, картки, тести, папки, нотатки, розмови, налаштування, документи зі сторінками) */
         // «Дані»: резервна копія + нагадування (синхронізація вимкнена і копії > 14 днів — та сама умова, що й крапка на аватарі)
         const bkAgo = bkm.last ? (() => { const dd = Math.round((nowTs - bkm.last) / 864e5); try { return new Intl.RelativeTimeFormat(loc(), { numeric: 'auto' }).format(-dd, 'day'); } catch (e) { return bkWhen; } })() : '';
@@ -1662,7 +1681,7 @@ function App() {
           ['day', tr("Мій день"), 'today', day.dayWin[1].s + '–' + day.dayWin[1].e, tr("Звідси План знає, коли у вас вільно і скільки навчання ставити на день."), cDay],
           ['pairs', tr("Розклад пар"), 'cal', [ics.url ? 'iCal' : '', pairs.length ? tfp(pairs.length, ["{n} вручну", "{n} вручну", "{n} вручну"]) : ''].filter(Boolean).join(' · '), tr("Пари вводяться один раз на семестр і повторюються щотижня."), cPairs],
           ['gen', tr("Загальні"), 'set', (ui.lang === 'de' ? 'Deutsch' : 'Українська'), tr("Мова інтерфейсу й тема."), <>{cLang}{cTheme}</>],
-          ['acc', tr("Акаунт"), 'user', auth.enabled ? auth.email : activeAccount() ? activeAccount().name : tr("Локальний"), tr("Один акаунт на кількох пристроях."), auth.enabled ? <><AccountCard onBackup={saveBackup} backupBusy={bkBusy} />{cAcc}</> : cAcc],
+          ['acc', tr("Акаунт"), 'user', auth.enabled ? auth.email : activeAccount() ? activeAccount().name : tr("Локальний"), tr("Один акаунт на кількох пристроях."), auth.enabled ? <AccountCard onBackup={saveBackup} backupBusy={bkBusy} onBeforeSignOut={() => runSync({ manual: true })} /> : cAcc],
           ['sync', tr("Синхронізація"), 'sync', sy.on ? tr("Увімкнено") : tr("Вимкнено"), tr("Обмін даними між пристроями цього акаунта."), cSync],
           ['data', tr("Дані"), 'data', bkm.last ? new Date(bkm.last).toLocaleDateString(loc(), { day: 'numeric', month: 'short' }) : '', tr("Резервна копія у файл і відновлення з неї."), cData],
           ['learn', tr("Навчання"), 'study', '', tr("Скільки нових карток додавати щодня."), cNew],
