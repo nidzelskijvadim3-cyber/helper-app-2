@@ -18,6 +18,7 @@ import { localParse } from './qparse';
 import { PwaBar } from './pwa';
 import { AuthGate, AccountCard, useAuth } from './auth';
 import { isNetErr, syncStateOf } from './neterr';
+import { readTextStream } from './aistream';
 import { buildBackup, downloadBlob, backupName, inspectBackup, applyBackup, getBkMeta, setBkMeta } from './backup';
 import { SC, SC_GROUPS, scFind, inField, composing, oneKeysOn, setOneKeys, keyLabel, announce } from './shortcuts';
 import { normCard, needsNorm, preview as srsPreview, queue as srsQueue, nextUp, isLearned, resetCard, newCardFields, ivParts, NEW_PER_DAY } from './srs';
@@ -198,11 +199,16 @@ const okOf = (t, q, i) => (q.type === 'choice' ? t.ans[i] === q.answer : (t.grad
 const tScore = t => t.qs.reduce((s, q, i) => s + (q.type === 'choice' ? (t.ans[i] === q.answer ? 1 : 0) : (t.grades && t.grades[i] ? t.grades[i].score : 0)), 0);
 
 // Відповідь сервера цілком { text, ai, fb } — для Помічника в редакторі (примітка «Відповідає запасний ШІ»)
-async function callAIx(body, signal) {
+// onRaw — потік: сервер віддає текст частинами (text/plain), onRaw отримує накопичений текст. Запасні ШІ відповідають цілком (JSON).
+async function callAIx(body, signal, onRaw) {
   let r;
   try {
-    r = await fetch('/api/chat', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-pass': localStorage.getItem('helper-pass') || '' }, body: JSON.stringify({ ...body, lang: getLang() }) });
+    r = await fetch('/api/chat', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-pass': localStorage.getItem('helper-pass') || '' }, body: JSON.stringify({ ...body, lang: getLang(), ...(onRaw ? { stream: true } : {}) }) });
   } catch (e) { if (e && e.name === 'AbortError') throw e; const err = new Error(tr("Немає зв’язку із сервером.")); err.code = 0; err.detail = String(e && e.message || e); throw err; }
+  if (r.ok && /^text\/plain/.test(r.headers.get('content-type') || '')) {
+    try { const text = await readTextStream(r, onRaw); if (!text.trim()) throw new Error(tr("Порожня відповідь")); return { text, ai: r.headers.get('x-ai') || 'claude', fb: false }; }
+    catch (e) { if (e && e.name === 'AbortError') throw e; const err = new Error(tr("Зв’язок перервався. Спробуйте ще раз.")); err.code = 0; err.detail = String(e && e.message || e); throw err; }
+  }
   const d = await r.json().catch(() => ({}));
   if (r.status === 401) { const err = new Error(tr("Потрібен пароль доступу до ШІ. Його вводять у Налаштуваннях.")); err.code = 401; throw err; }
   if (!d.text) {
@@ -212,7 +218,7 @@ async function callAIx(body, signal) {
   }
   return d;
 }
-const callAI = (body, signal) => callAIx(body, signal).then(d => d.text);
+const callAI = (body, signal, onRaw) => callAIx(body, signal, onRaw).then(d => d.text);
 
 function Rich({ text }) {
   const inline = (str, k) => String(str).split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((p, i) => (p.length > 4 && p.startsWith('**') && p.endsWith('**') ? <b key={k + '-' + i}>{p.slice(2, -2)}</b> : p.length > 2 && p.startsWith('`') && p.endsWith('`') ? <code key={k + '-' + i}>{p.slice(1, -1)}</code> : p));

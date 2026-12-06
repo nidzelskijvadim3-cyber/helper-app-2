@@ -37,17 +37,56 @@ function toClaudeMessages(messages) {
   return out;
 }
 
+// Системний промпт → блоки: незмінні інструкції (кешуються, prompt caching) + мінливий стан застосунку окремо.
+const STATE_MARK = '\nСтан застосунку (JSON): ';
+function systemBlocks(system) {
+  const i = system.indexOf(STATE_MARK);
+  if (i < 0) return [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }];
+  return [{ type: 'text', text: system.slice(0, i), cache_control: { type: 'ephemeral' } }, { type: 'text', text: system.slice(i + 1) }];
+}
+const claudeParams = (system, messages, mode) => ({
+  model: MODEL,
+  max_tokens: 16000,
+  system: systemBlocks(system),
+  output_config: { effort: EFFORT[mode] || 'low' },
+  messages,
+});
+
+// Потоковий Claude: повертає ReadableStream тексту, щойно прийшов перший шматок відповіді.
+// Помилка чи порожня відповідь ДО першого тексту → кидаємо, і маршрут переходить до запасного ШІ звичайним запитом.
+async function claudeStream(system, messages, mode) {
+  const client = new Anthropic({ maxRetries: 1, timeout: 25000 });
+  const stream = client.messages.stream(claudeParams(system, messages, mode));
+  const it = stream[Symbol.asyncIterator]();
+  let first = '';
+  for (;;) {
+    const { value, done } = await it.next();
+    if (done) break;
+    if (value.type === 'content_block_delta' && value.delta.type === 'text_delta' && value.delta.text) { first = value.delta.text; break; }
+  }
+  if (!first) { const fm = await stream.finalMessage().catch(() => null); throw new Error(fm && fm.stop_reason === 'refusal' ? 'запит відхилено політикою безпеки' : 'порожня відповідь'); }
+  const enc = new TextEncoder();
+  return new ReadableStream({
+    async start(ctrl) {
+      ctrl.enqueue(enc.encode(first));
+      try {
+        for (;;) {
+          const { value, done } = await it.next();
+          if (done) break;
+          if (value.type === 'content_block_delta' && value.delta.type === 'text_delta') ctrl.enqueue(enc.encode(value.delta.text));
+        }
+        ctrl.close();
+      } catch (e) { console.error('Claude stream error:', e); ctrl.error(e); }
+    },
+    cancel() { try { stream.abort(); } catch (e) {} },
+  });
+}
+
 async function claude(system, messages, mode) {
   // Читає ANTHROPIC_API_KEY із середовища. Одна повторна спроба й таймаут 25 с,
   // щоб за потреби встигнути перейти до запасного ШІ в межах maxDuration.
   const client = new Anthropic({ maxRetries: 1, timeout: 25000 });
-  const response = await client.messages.create({
-    model: MODEL,
-    max_tokens: 16000,
-    system,
-    output_config: { effort: EFFORT[mode] || 'low' },
-    messages,
-  });
+  const response = await client.messages.create(claudeParams(system, messages, mode));
   if (response.stop_reason === 'refusal') return { ok: false, err: 'запит відхилено політикою безпеки' };
   const text = response.content.filter(b => b.type === 'text').map(b => b.text).join('');
   if (!text) return { ok: false, err: response.stop_reason === 'max_tokens' ? 'відповідь задовга' : 'порожня відповідь' };
@@ -264,7 +303,8 @@ const gradePrompt = 'Ти перевіряєш відкриті відповід
 export async function POST(req) {
   const pass = process.env.APP_PASSWORD;
   if (pass && req.headers.get('x-pass') !== pass) return Response.json({ error: 'Нужен пароль' }, { status: 401 });
-  const { messages = [], ctx = {}, mode = 'chat', lang = 'uk' } = await req.json();
+  const { messages = [], ctx = {}, mode = 'chat', lang = 'uk', stream = false } = await req.json();
+  const wantStream = !!stream && (mode === 'chat' || mode === 'tutor' || mode === 'inline' || mode === 'explain');
   const de = lang === 'de';
   // error — текст для людини (без назв змінних середовища), detail — технічні подробиці для консолі
   const unavailable = de ? 'Die KI ist gerade nicht erreichbar. Versuche es später noch einmal.' : 'ШІ зараз недоступний. Спробуйте пізніше.';
@@ -282,6 +322,17 @@ export async function POST(req) {
     return Response.json({ error: (de ? 'Leere Anfrage.' : 'Порожній запит.') }, { status: 400 });
   }
   const errs = [];
+  // Потік (чат, репетитор, редактор): текст іде одразу, щойно модель почала писати. Лише Claude; запасні ШІ — цілою відповіддю.
+  if (wantStream && order[0] === 'claude') {
+    const msgs = toClaudeMessages(messages);
+    try {
+      if (msgs.length) {
+        const body = await claudeStream(system, msgs, mode);
+        return new Response(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-AI': 'claude' } });
+      }
+    } catch (e) { console.error('Claude API error:', e); errs.push('claude: ' + (e instanceof Anthropic.APIError || e instanceof Anthropic.APIConnectionError ? errorText(e) : e.message)); }
+    order.shift();
+  }
   for (const name of order) {
     const res = await PROVIDERS[name].run(system, messages, mode);
     // ai — хто відповів (для примітки «Відповідає запасний ШІ» в редакторі); старі клієнти поле ігнорують
