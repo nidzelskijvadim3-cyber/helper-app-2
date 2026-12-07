@@ -7,10 +7,10 @@
    Шрифт: Inter для всього (--ff-ui задає next/font у app/layout.js), ваги 400/500/600. */
 :root{
   /* поверхні */
-  --bg:#15122A;--surface:rgba(26,22,52,.70);--panel:#1C1838;--fill:#2C2560;--bd:rgba(255,255,255,.14);--bd2:rgba(255,255,255,.09);--bd-field:#7F79A8;
-  --surface-hero:rgba(35,29,72,.80);--glass-bd:rgba(255,255,255,.10);--surface-solid:#1C1838;--field:rgba(255,255,255,.06);--seg-track:rgba(255,255,255,.07); /* нове */
+  --bg:#1C1640;--surface:rgba(26,22,52,.40);--panel:#1C1838;--fill:#2C2560;--bd:rgba(255,255,255,.14);--bd2:rgba(255,255,255,.09);--bd-field:#7F79A8;
+  --surface-hero:rgba(35,29,72,.60);--glass-bd:rgba(255,255,255,.10);--surface-solid:#1C1838;--field:rgba(255,255,255,.06);--seg-track:rgba(255,255,255,.07); /* нове */
   --glass-fb:#1C1838;--glass-fb-bd:rgba(255,255,255,.14);--opaque:#221D44;--opaque-bd:rgba(255,255,255,.18); /* нове: без blur / reduced-transparency */
-  --bg-grad:radial-gradient(90% 55% at 0% 0%,rgba(110,60,190,.75) 0%,rgba(110,60,190,0) 70%),radial-gradient(85% 50% at 100% 5%,rgba(40,80,170,.6) 0%,rgba(40,80,170,0) 70%),#15122A; /* «Аврора»: два м’які світла вгорі, низ спокійний */
+  --bg-grad:radial-gradient(85% 45% at 100% 0%,rgba(255,110,160,.7) 0%,rgba(255,110,160,0) 72%),radial-gradient(95% 50% at 0% 28%,rgba(120,80,255,.85) 0%,rgba(120,80,255,0) 72%),radial-gradient(80% 40% at 0% 88%,rgba(200,80,200,.45) 0%,rgba(200,80,200,0) 72%),radial-gradient(95% 50% at 100% 95%,rgba(40,140,230,.65) 0%,rgba(40,140,230,0) 72%),#1C1640; /* «Неоновий вечір»: рожевий, фіолетовий і блакитний світ по всьому екрану */
   /* текст (третій рівень прибрано: --tx3 = --tx2) */
   --tx:#F4F2FC;--tx2:#BDB7DA;--tx3:#BDB7DA;--tx-pill:#F4F2FC;--tx-disabled:#77729A;--fill-disabled:rgba(255,255,255,.06);
   --on-grad:#F4F2FC;--on-grad2:#D9D4F2;--chk:#9E98BE; /* нове */
@@ -79,10 +79,10 @@
   color-scheme:dark}
 
 :root[data-theme="light"]{
-  --bg:#F1EDFF;--surface:rgba(255,255,255,.66);--panel:#FFFFFF;--fill:#FFFFFF;--bd:rgba(24,21,46,.16);--bd2:rgba(24,21,46,.10);--bd-field:#6C6789;
+  --bg:#F3EEFF;--surface:rgba(255,255,255,.66);--panel:#FFFFFF;--fill:#FFFFFF;--bd:rgba(24,21,46,.16);--bd2:rgba(24,21,46,.10);--bd-field:#6C6789;
   --surface-hero:rgba(255,255,255,.80);--glass-bd:rgba(255,255,255,.90);--surface-solid:#FFFFFF;--field:rgba(255,255,255,.78);--seg-track:rgba(24,21,46,.06);
   --glass-fb:#F6F3FF;--glass-fb-bd:rgba(24,21,46,.12);--opaque:#FFFFFF;--opaque-bd:rgba(24,21,46,.16);
-  --bg-grad:radial-gradient(90% 55% at 0% 0%,rgba(169,141,255,.55) 0%,rgba(169,141,255,0) 70%),radial-gradient(85% 50% at 100% 5%,rgba(127,176,255,.5) 0%,rgba(127,176,255,0) 70%),#F1EDFF; /* «Аврора» */
+  --bg-grad:radial-gradient(80% 45% at 100% 0%,rgba(255,140,185,.55) 0%,rgba(255,140,185,0) 70%),radial-gradient(90% 50% at 0% 25%,rgba(160,130,255,.6) 0%,rgba(160,130,255,0) 70%),radial-gradient(90% 50% at 100% 95%,rgba(110,180,255,.55) 0%,rgba(110,180,255,0) 70%),#F3EEFF; /* «Неоновий вечір» */
   --tx:#18152E;--tx2:#4A4566;--tx3:#4A4566;--tx-pill:#18152E;--tx-disabled:#8A86A0;--fill-disabled:rgba(24,21,46,.08);
   --on-grad:#18152E;--on-grad2:#2B2648;--chk:#6C6789;
   --accent:#5B3BE8;--on-accent:#FFFFFF;--accent-tx:#4527C9;--accent-soft:rgba(91,59,232,.10);--accent-bd:rgba(91,59,232,.30);--accent-card:var(--surface-hero);--accent-hover:#4A2BD6;--accent-press:#3D20B8;
@@ -98,10 +98,10 @@
   --mark-grad:linear-gradient(135deg,#7B5CFF 0%,#5B3BE8 55%,#3451D1 100%);--on-mark:#FFFFFF;--ok-soft:#DDF1E3;
   color-scheme:light}
 @media(prefers-color-scheme:light){:root[data-theme="auto"]{
-  --bg:#F1EDFF;--surface:rgba(255,255,255,.66);--panel:#FFFFFF;--fill:#FFFFFF;--bd:rgba(24,21,46,.16);--bd2:rgba(24,21,46,.10);--bd-field:#6C6789;
+  --bg:#F3EEFF;--surface:rgba(255,255,255,.66);--panel:#FFFFFF;--fill:#FFFFFF;--bd:rgba(24,21,46,.16);--bd2:rgba(24,21,46,.10);--bd-field:#6C6789;
   --surface-hero:rgba(255,255,255,.80);--glass-bd:rgba(255,255,255,.90);--surface-solid:#FFFFFF;--field:rgba(255,255,255,.78);--seg-track:rgba(24,21,46,.06);
   --glass-fb:#F6F3FF;--glass-fb-bd:rgba(24,21,46,.12);--opaque:#FFFFFF;--opaque-bd:rgba(24,21,46,.16);
-  --bg-grad:radial-gradient(90% 55% at 0% 0%,rgba(169,141,255,.55) 0%,rgba(169,141,255,0) 70%),radial-gradient(85% 50% at 100% 5%,rgba(127,176,255,.5) 0%,rgba(127,176,255,0) 70%),#F1EDFF; /* «Аврора» */
+  --bg-grad:radial-gradient(80% 45% at 100% 0%,rgba(255,140,185,.55) 0%,rgba(255,140,185,0) 70%),radial-gradient(90% 50% at 0% 25%,rgba(160,130,255,.6) 0%,rgba(160,130,255,0) 70%),radial-gradient(90% 50% at 100% 95%,rgba(110,180,255,.55) 0%,rgba(110,180,255,0) 70%),#F3EEFF; /* «Неоновий вечір» */
   --tx:#18152E;--tx2:#4A4566;--tx3:#4A4566;--tx-pill:#18152E;--tx-disabled:#8A86A0;--fill-disabled:rgba(24,21,46,.08);
   --on-grad:#18152E;--on-grad2:#2B2648;--chk:#6C6789;
   --accent:#5B3BE8;--on-accent:#FFFFFF;--accent-tx:#4527C9;--accent-soft:rgba(91,59,232,.10);--accent-bd:rgba(91,59,232,.30);--accent-card:var(--surface-hero);--accent-hover:#4A2BD6;--accent-press:#3D20B8;
