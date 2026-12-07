@@ -107,6 +107,8 @@ function arrowHead(g, x0, y0, x1, y1, len) {
 // Виділювач: новий (u) і старий (n: 'marker' або без пера з прозорістю)
 export const isHl = s => !s.k && (s.n === 'marker' || (!s.n && s.a && s.a < 1));
 
+let OFF = null;
+export const freeOff = () => { if (OFF) { OFF.width = 0; OFF.height = 0; OFF = null; } };
 export function drawStroke(g, s, ws) {
   g.save(); g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = s.c; g.fillStyle = s.c; g.globalAlpha = s.a || 1; g.lineWidth = (s.w || 3) * ws;
   const p = s.p;
@@ -141,8 +143,9 @@ export function drawStroke(g, s, ws) {
     } else if (alpha < 1 && nib !== 'pencil' && g.canvas && typeof document !== 'undefined') {
       // напівпрозоре перо: малюємо непрозоро на тимчасовому полотні, щоб на стиках не було темних плям
       // тимчасове полотно — розміру буфера g, з тим самим перетворенням (холст редактора масштабований під DPR і зум)
-      const off = document.createElement('canvas'); off.width = g.canvas.width; off.height = g.canvas.height;
-      const og = off.getContext('2d'); og.globalAlpha = 1;
+      // полотно перевикористовується: нове (десятки МБ на iPad) на кожен кадр живого штриха давало фризи
+      if (!OFF || OFF.width !== g.canvas.width || OFF.height !== g.canvas.height) { OFF = document.createElement('canvas'); OFF.width = g.canvas.width; OFF.height = g.canvas.height; }
+      const off = OFF, og = off.getContext('2d'); og.setTransform(1, 0, 0, 1, 0, 0); og.clearRect(0, 0, off.width, off.height); og.globalAlpha = 1;
       if (g.getTransform) og.setTransform(g.getTransform());
       for (let i = 1; i < n; i++) drawSeg(og, s, ws, i);
       strokeTail(og, s, ws);
@@ -409,6 +412,14 @@ export function drawItem(g, it, ws, o) {
 // extra — штрих, що малюється зараз (для виділювача під чорнилом він стає в шар «під»); o — див. drawItem
 export function renderPage(g, p, im, extra, o) {
   const ws = p.w / 1200, its = itemsOf(p), skip = o && o.skip;
+  // part — шар для кешу живого штриха: 'base' (усе під штрихом) або 'lay' (усе над ним, прозоре тло);
+  // cut: 1 — штрих лежить під чорнилом (виділювач u), тоді чорнило йде в 'lay'. Без part — уся сторінка, як раніше.
+  const part = o && o.part, cut = o && o.cut;
+  if (part === 'base' || part === 'lay') {
+    if (part === 'base') renderPage(g, { ...p, strokes: cut ? p.strokes.filter(s => s.u) : p.strokes, items: its.filter(it => it.t !== 'tape') }, im, null, { ...o, part: 0 });
+    else { if (cut) for (const s of p.strokes) if (!s.u) drawStroke(g, s, ws); for (const it of its) if (it.t === 'tape' && it.id !== skip) drawItem(g, it, ws, o); }
+    return;
+  }
   g.fillStyle = '#fff'; g.fillRect(0, 0, p.w, p.h);
   if (im) g.drawImage(im, 0, 0, p.w, p.h);
   if (p.tpl === 'lined' || p.tpl === 'grid') {

@@ -3217,7 +3217,7 @@ input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)
 /* Помічник на iPad: чат без рамки, як на телефоні; рамку має лише колонка розмов */
 .asst.tab.wide .a-main{background:none;border:0;border-radius:0;box-shadow:none}
 /* Редактор: типи пера — іконка наконечника з крихітним підписом */
-.nibrow{display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:4px;margin:8px 0 10px}
+.nibrow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:8px 0 10px}
 .nibt{min-width:0;min-height:64px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:8px 2px 6px;border:0;border-radius:var(--r-12);background:none;color:var(--tx2);font:inherit;cursor:pointer;transition:background-color .15s,color .15s}
 .nibt span{max-width:100%;font-size:10.5px;font-weight:500;line-height:1.15;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nibt.on{background:var(--accent-soft);color:var(--accent-tx)}
@@ -3225,3 +3225,5 @@ input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)
 .nibt:focus-visible{outline:2px solid var(--accent-tx);outline-offset:-2px}
 /* Спливні меню редактора лежать над білим аркушем — лише непрозоре тло, інакше світлий текст губиться */
 .pop{background:var(--surface-solid)}
+/* Редактор: шар живого «хвоста» штриха над аркушем — не перехоплює дотики */
+.edbox .cvwrap canvas.cvlive,.nv.ed .edbox .cvwrap canvas.cvlive{margin:0;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;background:transparent;box-shadow:none;border:0}

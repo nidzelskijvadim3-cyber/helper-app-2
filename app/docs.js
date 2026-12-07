@@ -5,7 +5,7 @@ import { Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { newDoc, newId, folderPath, fitMode, defaultZoomMode, descendants, breadcrumb } from './lib';
 import { t as tr, loc, plural } from './i18n';
-import { drawStroke, renderPage, drawSeg, pressureOf, synthPressure, rulerSnap, rulerProject, hitStroke, splitStroke, nearlyStraight, isHl, PENS, PRESSURE_NIBS, SHAPES, strokeBox, boxOf, xformStroke, lassoPick, TEXT_FONT, TAPES, tapeEdge, itemsOf, newItemId, preloadItems, itemAt, itemBox, drawItem, rotStroke, rotItem, xformItem, itemInPoly, txPick, rotPt } from './draw';
+import { drawStroke, renderPage, drawSeg, widthAt, freeOff, pressureOf, synthPressure, rulerSnap, rulerProject, hitStroke, splitStroke, nearlyStraight, isHl, PENS, PRESSURE_NIBS, SHAPES, strokeBox, boxOf, xformStroke, lassoPick, TEXT_FONT, TAPES, tapeEdge, itemsOf, newItemId, preloadItems, itemAt, itemBox, drawItem, rotStroke, rotItem, xformItem, itemInPoly, txPick, rotPt } from './draw';
 import InlineAI, { mdPlain } from './aiinline';
 import { scFind, inField, composing, oneKeysOn, tapUndoOn, TAP_KEY, withKey, scById, keyLabel } from './shortcuts';
 // відносна яскравість і контраст WCAG (для обвідки hover-прев'ю пера на білому аркуші, a11y #26)
@@ -280,6 +280,7 @@ const TOOLCFG = {
   tape: { nibs: ['tape'], nib: 'tape', favs: TAPES.map(t => t[0]), op: 1, fixed: true },
 };
 const ER_SIZES = [12, 28, 56];
+const SM_DEF = 25; // «Згладжування» за замовчуванням, % (≈15 мс запізнення — тремтіння зникає, відставання не видно)
 // Останній вибір кожного інструмента — у localStorage['helper-pens'] (тип пера, 3 улюблені кольори, слот, товщини, прозорість)
 function loadPens() {
   const d = {};
@@ -413,7 +414,7 @@ function Editor({ doc, onSave, onClose, onAsk, aiCall, aiOn, onAiClose, startPag
   // Сторінки незмінні (кожна дія створює нову сторінку / новий масив), тож знімок — лише масив посилань, без копій штрихів.
   // pi — куди повернутися після скасування, pa — сторінка після самої дії (для «Повторити»). Історія вкладки живе в HIST (у пам'яті).
   const h0 = HIST.get(doc.id), hOk = !!(h0 && h0.v === 2);
-  const cvRef = useRef(null), boxRef = useRef(null), imgRef = useRef(null), cur = useRef(null), hist = useRef(hOk ? h0.hist : []), redo = useRef(hOk ? h0.redo : []), dRef = useRef(d), piRef = useRef(0), saved = useRef(doc.pages), touches = useRef(new Map()), gest = useRef(null);
+  const cvRef = useRef(null), pvRef = useRef(null), liveC = useRef({}), boxRef = useRef(null), imgRef = useRef(null), cur = useRef(null), hist = useRef(hOk ? h0.hist : []), redo = useRef(hOk ? h0.redo : []), dRef = useRef(d), piRef = useRef(0), saved = useRef(doc.pages), touches = useRef(new Map()), gest = useRef(null);
   dRef.current = d; piRef.current = pi;
   useEffect(() => () => { HIST.set(doc.id, { v: 2, hist: hist.current, redo: redo.current }); }, []);
   const H_MAX = 80;
@@ -540,7 +541,7 @@ function Editor({ doc, onSave, onClose, onAsk, aiCall, aiOn, onAiClose, startPag
   // текст, який зараз редагується в полі, на canvas не малюємо (інакше він двоїться)
   const tinEdit = tin && tin.edit;
   // useLayoutEffect: після зміни розміру буфера (D3) холст очищується — перемальовуємо до кадру, без білого блимання
-  useLayoutEffect(() => { const cv = cvRef.current; if (cv) rp(g2d(), tinEdit ? { ...page, strokes: page.strokes.filter(s => s !== tinEdit) } : page); }, [d, pi, tick, tinEdit, bufW, bufH, openT]);
+  useLayoutEffect(() => { pvClear(); if (cur.current && cur.current.lv) cur.current.lv.ok = false; /* сторінка змінилась під час штриха (синхронізація, картинка довантажилась) — кеш застарів */ const cv = cvRef.current; if (cv) rp(g2d(), tinEdit ? { ...page, strokes: page.strokes.filter(s => s !== tinEdit) } : page); }, [d, pi, tick, tinEdit, bufW, bufH, openT]);
   // iPad + Apple Pencil: Safari сам перехоплює дотик пера (виділення тексту, лупа, Scribble, прокрутка)
   // і шле pointercancel — лінія обривається або не з'являється зовсім. touch-action:none цього не зупиняє,
   // потрібні нативні НЕпасивні touchstart/touchmove з preventDefault (React вішає їх пасивними).
@@ -1295,7 +1296,7 @@ function Editor({ doc, onSave, onClose, onAsk, aiCall, aiOn, onAiClose, startPag
       if (touches.current.size >= 2) {
         // молодий штрих (< 150 мс і < 10 px) — початок жесту двома пальцями: відкидаємо без запису в історію
         tapC.current = null;
-        if (cur.current) { cur.current = null; curMeta.current = null; clearTimeout(holdT.current); clearLasso(); rp(g2d(), page); }
+        if (cur.current) { cur.current = null; curMeta.current = null; clearTimeout(holdT.current); clearLasso(); pvClear(); rp(g2d(), page); }
         textPress.current = null;
         const [a, b] = [...touches.current.values()], prev = gest.current;
         gest.current = { d0: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, z0: zoom, m0: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], active: !!(prev && !prev.pan && prev.active) };
@@ -1333,6 +1334,9 @@ function Editor({ doc, onSave, onClose, onAsk, aiCall, aiOn, onAiClose, startPag
       if (pm) { const p0 = isPen && pressure ? pressureOf(e) : (pm === 'strong' ? 0.6 : null); if (p0 != null) st.pr = [p0]; }
     }
     if (snap) st.lock = true;
+    // стабілізатор (повзунок «Згладжування», 0–100 %): запізнення до 60 мс; lv — службові поля живого штриха, у документ не йдуть
+    const smv = tc.sm != null ? tc.sm : SM_DEF;
+    st.lv = { sx: x, sy: y, rx: x, ry: y, t: e.timeStamp, tau: smv * 0.6 };
     cur.current = st;
   };
   const move = e => {
@@ -1392,26 +1396,84 @@ function Editor({ doc, onSave, onClose, onAsk, aiCall, aiOn, onAiClose, startPag
       return;
     }
     const g2 = g2d(), ws = page.w / 1200, img = imgRef.current;
-    if (s.k) { let ex = x, ey = y; if (s.lock) { const q = rulerProject(ruler, x, y); ex = q.x; ey = q.y; } s.p[2] = ex; s.p[3] = ey; rp(g2, page, s); return; }
-    if (s.straight) { let ex = x, ey = y; if (s.lock) { const q = rulerProject(ruler, x, y); ex = q.x; ey = q.y; } s.p = [s.p[0], s.p[1], ex, ey]; rp(g2, page, s); return; }
-    const evs = e.pointerType === 'pen' && e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    if (s.k) { let ex = x, ey = y; if (s.lock) { const q = rulerProject(ruler, x, y); ex = q.x; ey = q.y; } s.p[2] = ex; s.p[3] = ey; liveFrame(s); return; }
+    if (s.straight) { let ex = x, ey = y; if (s.lock) { const q = rulerProject(ruler, x, y); ex = q.x; ey = q.y; } s.p = [s.p[0], s.p[1], ex, ey]; liveFrame(s); return; }
+    // усі проміжні точки руху — і для пальця й миші (раніше лише для пера: лінія пальцем виходила кутастою)
+    const ce = e.getCoalescedEvents ? e.getCoalescedEvents() : null, evs = ce && ce.length ? ce : [e];
+    const full = liveNeedsFull(s), lv = s.lv;
     let added = false;
     for (const ev of evs) {
       let [px, py] = pos(ev);
+      if (lv) { lv.rx = px; lv.ry = py; }
       if (s.lock) { const q = rulerProject(ruler, px, py); px = q.x; py = q.y; }
+      else if (lv && lv.tau) {
+        // стабілізатор: точка підтягується до пера з запізненням tau мс (незалежно від частоти подій 60/120/240 Гц)
+        const k = 1 - Math.exp(-Math.max(1, ev.timeStamp - lv.t) / lv.tau);
+        lv.sx += (px - lv.sx) * k; lv.sy += (py - lv.sy) * k; px = lv.sx; py = lv.sy;
+      }
+      if (lv) lv.t = ev.timeStamp;
       const qq = s.p, lx = qq[qq.length - 2], ly = qq[qq.length - 1], dist = Math.hypot(px - lx, py - ly);
       if (dist < 2) continue;
       qq.push(px, py); added = true;
       if (s.pr) s.pr.push(ev.pointerType === 'pen' && pressure ? pressureOf(ev) : synthPressure(s.pr[s.pr.length - 1], dist, s.lt != null ? ev.timeStamp - s.lt : 8));
       s.lt = ev.timeStamp;
-      if (s.a < 1 || isHl(s)) rp(g2, page, s);
-      else { g2.save(); g2.lineCap = 'round'; g2.lineJoin = 'round'; drawSeg(g2, s, ws, qq.length / 2 - 1, true); g2.restore(); }
+      // олівець із прозорістю малюється крапками з власною альфою — частинами виходить те саме, що й цілим
+      if (!full) { g2.save(); g2.globalAlpha = s.a || 1; g2.lineCap = 'round'; g2.lineJoin = 'round'; drawSeg(g2, s, ws, qq.length / 2 - 1, true); g2.restore(); }
     }
+    if (full) { if (added) liveFrame(s); }
+    else livePreview(s, e);
     // виділювач: затримали перо в кінці лінії на 0,5 с — лінія вирівнюється
     if (added && s.u) {
       clearTimeout(holdT.current);
-      holdT.current = setTimeout(() => { if (cur.current !== s || s.straight || s.p.length < 6) return; straighten(s); rp(g2, page, s); }, 500);
+      holdT.current = setTimeout(() => { if (cur.current !== s || s.straight || s.p.length < 6) return; straighten(s); liveFull(s); }, 500);
     }
+  };
+  // звільняємо пам'ять полотен одразу при закритті редактора (iOS Safari віддає її неохоче)
+  useEffect(() => () => { const c = liveC.current.c; if (c) for (const x of [c.b, c.l]) { x.width = 0; x.height = 0; } liveC.current = {}; const p = pvRef.current; if (p) { p.width = 0; p.height = 0; } freeOff(); }, []);
+  // ===== Живий штрих без фризів =====
+  // Виділювач (лежить під чорнилом) і напівпрозорі пера не можна домальовувати шматками — потрібна повна перемальовка.
+  // Решту сторінки малюємо ОДИН раз у два кеш-полотна (під штрихом і над ним), далі за кадр: 2 drawImage + сам штрих.
+  const liveNeedsFull = s => isHl(s) || (s.a < 1 && s.n !== 'pencil');
+  const liveFull = s => {
+    const cv = cvRef.current; if (!cv) return;
+    // два кеш-полотна живуть увесь час роботи редактора й перевикористовуються: нові на кожен штрих
+    // впиралися б у ліміт пам'яті полотен iOS Safari (кожне — до ~64 МБ)
+    const lc = liveC.current, c = lc.c || (lc.c = { b: document.createElement('canvas'), l: document.createElement('canvas') });
+    if (!s.lv) s.lv = {};
+    if (!s.lv.ok || c.b.width !== cv.width || c.b.height !== cv.height) {
+      const cut = s.u ? 1 : 0;
+      for (const [x, part] of [[c.b, 'base'], [c.l, 'lay']]) {
+        if (x.width !== cv.width || x.height !== cv.height) { x.width = cv.width; x.height = cv.height; }
+        const g = x.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, x.width, x.height);
+        g.setTransform(kRef.current.x, 0, 0, kRef.current.y, 0, 0); rp(g, page, null, { part, cut });
+      }
+      s.lv.ok = true;
+    }
+    const g = g2d();
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(c.b, 0, 0); g.restore();
+    drawStroke(g, s, page.w / 1200);
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(c.l, 0, 0); g.restore();
+  };
+  // не частіше за кадр екрана: перо на iPad шле до 240 подій/с
+  const liveFrame = s => { if (!s.raf) s.raf = requestAnimationFrame(() => { s.raf = 0; if (cur.current === s) liveFull(s); }); };
+  // Окремий прозорий шар над аркушем: «хвіст» штриха до самого пера (основне полотно домальовує лише до середини
+  // останнього відрізка) і передбачені точки, де браузер їх дає. Шар стирається на кожен рух і після штриха.
+  const pvClear = () => { const c = pvRef.current; if (c && c.dirty) { const g = c.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); c.dirty = false; } };
+  const livePreview = (s, e) => {
+    pvClear();
+    const c = pvRef.current, q = s.p, n = q.length / 2, nib = s.n || 'ball';
+    if (!c || n < 2 || nib === 'pencil' || nib === 'calli' || nib === 'chisel') return;
+    const g = c.getContext('2d'), ws = page.w / 1200;
+    g.setTransform(kRef.current.x, 0, 0, kRef.current.y, 0, 0);
+    g.strokeStyle = s.c; g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = widthAt(s, n - 1, 1e9, ws);
+    const x0 = q[q.length - 4], y0 = q[q.length - 3], x1 = q[q.length - 2], y1 = q[q.length - 1];
+    g.beginPath(); g.moveTo((x0 + x1) / 2, (y0 + y1) / 2); g.lineTo(x1, y1);
+    // передбачення — лише без сильного стабілізатора й лінійки; точки зсуваємо на відставання стабілізатора,
+    // інакше від згладженого кінця до сирого пера видно прямий «шип»
+    const lv = s.lv, pe = !s.lock && !(lv && lv.tau > 20) && e.getPredictedEvents ? e.getPredictedEvents() : null;
+    const ox = lv && lv.tau ? lv.sx - lv.rx : 0, oy = lv && lv.tau ? lv.sy - lv.ry : 0;
+    if (pe) for (const ev of pe) { const [px, py] = pos(ev); g.lineTo(px + ox, py + oy); }
+    g.stroke(); c.dirty = true;
   };
   const up = e => {
     const cancel = !!e && e.type === 'pointercancel';
@@ -1443,6 +1505,7 @@ function Editor({ doc, onSave, onClose, onAsk, aiCall, aiOn, onAiClose, startPag
     }
     const tp = textPress.current;
     if (tp && e && tp.id === e.pointerId) { textPress.current = null; if (!cancel && !tp.moved) textTap(tp); }
+    pvClear();
     const s = cur.current; cur.current = null; curMeta.current = null; if (!s) return;
     if (s.lasso) { clearLasso(); if (!cancel) finishLasso(s.lasso, s.rect); return; }
     if (s.erase) { if (s.snap) pushHist(s.snap); return; }
@@ -1452,10 +1515,21 @@ function Editor({ doc, onSave, onClose, onAsk, aiCall, aiOn, onAiClose, startPag
       if (!tt) { rp(g2d(), page); return; }
       tt.id = newItemId(); setItems([...its, tt], tr("Стрічку додано")); setLastIT('tape'); return;
     }
+    if (s.raf) cancelAnimationFrame(s.raf);
     if (s.k && Math.hypot(s.p[2] - s.p[0], s.p[3] - s.p[1]) < 4) { rp(g2d(), page); return; }
+    // стабілізатор відстає від пера — штрих закінчується там, де перо відірвали
+    const lv0 = s.lv;
+    if (lv0 && lv0.tau && !s.lock && !s.k && !s.straight && !cancel) {
+      const q = s.p;
+      // догоняємо перо кількома точками: згладжування кривою заокруглює стик, а не лишає злам однією довгою хордою
+      const lx = q[q.length - 2], ly = q[q.length - 1];
+      if (Math.hypot(lv0.rx - lx, lv0.ry - ly) >= 1) {
+        for (const t of [0.45, 0.75, 0.92, 1]) { q.push(lx + (lv0.rx - lx) * t, ly + (lv0.ry - ly) * t); if (s.pr) s.pr.push(s.pr[s.pr.length - 1]); }
+      }
+    }
     // виділювач: майже пряму лінію вирівнюємо автоматично
     if (s.u && !s.straight && nearlyStraight(s.p, page.w / 1200)) straighten(s);
-    const { lock, lt, straight, ...clean } = s;
+    const { lock, lt, straight, lv, raf, ...clean } = s;
     commit(clean);
   };
   // повертає true, якщо крок виконано (для тосту «Нема чого скасовувати»); сторінки — з dRef, бо swap викликає й кнопка тосту зі старого рендера
@@ -2110,6 +2184,7 @@ function Editor({ doc, onSave, onClose, onAsk, aiCall, aiOn, onAiClose, startPag
       <div className={'edbox' + (page.img ? ' img' : '')} ref={boxRef} onPointerDownCapture={(tmode === 'over' && thOver) || (tmode === 'strip' && strip) ? e => { e.stopPropagation(); e.preventDefault(); if (tmode === 'over') setThOver(false); else setStrip(false); } : undefined}>
         <div className="cvwrap" style={{ width: fit.w * zoom, height: fit.h * zoom }}>
           <canvas ref={cvRef} width={bufW} height={bufH} style={{ width: '100%', height: '100%', touchAction: tool === 'hand' ? 'auto' : 'none' }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={e => { if (e.pointerType !== 'touch') hideHover(); }} />
+          <canvas ref={pvRef} className="cvlive" width={bufW} height={bufH} aria-hidden="true" />
           {ruler.on && (() => { const sc = (fit.w * zoom) / page.w; return (
             <div className="ruler" style={{ left: ruler.x * sc, top: ruler.y * sc, width: ruler.len * sc, transform: 'rotate(' + ruler.a + 'rad)' }}>
               <div className="rbody" />
@@ -2257,6 +2332,7 @@ function Editor({ doc, onSave, onClose, onAsk, aiCall, aiOn, onAiClose, startPag
             <div className="prow" role="group" aria-label={tr("Товщина")}>{widthRow}</div>
             <label className="srow"><span>{tr("Товщина")}</span><input type="range" min="1" max={isHlTool || ctool === 'tape' ? 60 : 40} step="0.5" value={wd} onChange={e => setWv(+e.target.value)} /><b>{wd}</b></label>
           </>}
+          {ctool !== 'text' && ctool !== 'shape' && ctool !== 'tape' && <label className="srow" title={tr("Прибирає тремтіння руки; більше — плавніше, але лінія трохи відстає від пера")}><span>{tr("Згладжування")}</span><input type="range" min="0" max="100" step="5" value={tc.sm != null ? tc.sm : SM_DEF} onChange={e => upd(ctool, { sm: +e.target.value })} /><b>{tc.sm != null ? tc.sm : SM_DEF}%</b></label>}
           {(ctool === 'pencil' || isHlTool) && <label className="srow"><span>{tr("Прозорість")}</span><input type="range" min="10" max="100" value={Math.round(op * 100)} onChange={e => upd(ctool, { op: +e.target.value / 100 })} /><b>{Math.round(op * 100)}%</b></label>}
           {ctool !== 'text' && <div className="wprev" aria-hidden="true"><i style={{ height: Math.max(1, Math.min(wd * (ctool === 'shape' ? 1 : 1), 40)), background: color, opacity: isHlTool || ctool === 'pencil' ? op : 1 }} /></div>}
           {isHlTool && <><button className={'tg' + (tc.straight ? ' on' : '')} aria-pressed={!!tc.straight} onClick={() => upd('hl', { straight: !tc.straight })}><span>{tr("Рівна лінія")}<small className="tgsub">{tr("Без цього: затримайте перо в кінці лінії, і вона вирівняється")}</small></span><b>{tc.straight ? '✓' : ''}</b></button></>}

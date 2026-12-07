@@ -393,6 +393,8 @@ export const DE = {
  "Без іконки": "Ohne Symbol",
  "У лінійку": "Liniert",
  "Кулькова": "Kuli",
+ "Згладжування": "Glättung",
+ "Прибирає тремтіння руки; більше — плавніше, але лінія трохи відстає від пера": "Gleicht Zittern aus; mehr = glatter, die Linie folgt dem Stift etwas später",
  "Перова": "Füller",
  "Олівець": "Bleistift",
  "Пензель": "Pinsel",
