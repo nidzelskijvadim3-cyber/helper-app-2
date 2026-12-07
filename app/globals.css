@@ -970,11 +970,11 @@ button.flip{width:100%;font:inherit;color:var(--tx);cursor:pointer;flex:1;max-he
 .a-pvdone .a-tb{flex:none;color:var(--accent-tx);font-size:14px;font-weight:600}
 
 /* поле запиту: плаваюче скло над «вуаллю», закріплене внизу */
-.a-dock{position:relative;z-index:2;flex:none;margin-top:calc(-1 * var(--s-6));padding:var(--s-6) var(--s-6) var(--s-3);background:linear-gradient(to bottom,transparent,var(--chat-veil) var(--s-6))}
+.a-dock{position:relative;z-index:2;flex:none;margin-top:calc(-1 * var(--s-6));padding:var(--s-6) var(--s-6) var(--s-3);background:none}
 .a-dockin{display:flex;flex-direction:column;gap:var(--s-2);max-width:var(--chat-w);margin:0 auto}
 .a-jump{position:absolute;left:50%;top:-20px;z-index:3;width:44px;height:44px;padding:0;margin-left:-22px;border:var(--line) solid var(--bd);border-radius:50%;background:var(--panel);color:var(--tx);box-shadow:var(--shadow-card);display:flex;align-items:center;justify-content:center;cursor:pointer}
-.a-comp{position:relative;z-index:4;display:flex;flex-direction:column;gap:4px;padding:8px;border:var(--line) solid var(--composer-bd);border-radius:var(--r-composer);background:var(--composer-bg);box-shadow:var(--shadow-float);-webkit-backdrop-filter:var(--blur-float);backdrop-filter:var(--blur-float);transition:border-color var(--dur-2),box-shadow var(--dur-2)}
-.a-comp:focus-within{border-color:var(--accent-tx);box-shadow:var(--shadow-float),0 0 0 3px var(--accent-soft)}
+.a-comp{position:relative;z-index:4;display:flex;flex-direction:column;gap:4px;padding:8px;border:var(--line) solid var(--composer-bd);border-radius:var(--r-composer);background:var(--composer-bg);-webkit-backdrop-filter:var(--blur-float);backdrop-filter:var(--blur-float);transition:border-color var(--dur-2),box-shadow var(--dur-2)}
+.a-comp:focus-within{border-color:var(--accent-tx);box-shadow:none}
 .a-comp.learn{border-color:var(--accent-bd);background:linear-gradient(var(--accent-soft),var(--accent-soft)),var(--composer-bg)}
 .a-comp.learn:focus-within{border-color:var(--accent-tx)}
 .a-comp.off{border-style:dashed;border-color:var(--bd);background:var(--surface);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
