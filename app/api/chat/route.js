@@ -116,11 +116,11 @@ function withTimeout(ms) {
   return { signal: c.signal, done: () => clearTimeout(t) };
 }
 
-async function deepseek(system, appMessages) {
+async function deepseek(system, appMessages, json = true, ms = 25000) {
   const key = process.env.DEEPSEEK_API_KEY;
   const hasImages = appMessages.some(m => m.images && m.images.length);
   const model = hasImages ? (process.env.DEEPSEEK_VISION_MODEL || process.env.DEEPSEEK_MODEL || 'deepseek-flash') : (process.env.DEEPSEEK_MODEL || 'deepseek-flash');
-  const to = withTimeout(25000);
+  const to = withTimeout(ms);
   try {
     const r = await fetch('https://api.deepseek.com/chat/completions', {
       method: 'POST',
@@ -130,16 +130,19 @@ async function deepseek(system, appMessages) {
         model,
         stream: false,
         max_tokens: 8192, // тест на 30 питань із поясненнями не вміщується в ліміт за замовчуванням
-        response_format: { type: 'json_object' },
+        ...(json ? { response_format: { type: 'json_object' } } : {}),
         messages: [{ role: 'system', content: system }].concat(appMessages.map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.images && m.images.length ? [{ type: 'text', text: m.text }].concat(...m.images.map((u, i) => (labelOf(m, i) ? [{ type: 'text', text: labelOf(m, i) + ':' }] : []).concat([{ type: 'image_url', image_url: { url: u } }]))) : m.text })))
       })
     });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) return { ok: false, err: (d.error && d.error.message) || ('HTTP ' + r.status) };
     const t = d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content;
-    return t && t.trim() ? { ok: true, text: t } : { ok: false, err: 'порожня відповідь' };
+    if (t && t.trim()) return { ok: true, text: t };
+    // JSON-режим DeepSeek інколи повертає порожній content — повторюємо один раз без нього (промпт і так просить JSON).
+    if (json) { to.done(); return deepseek(system, appMessages, false, 12000); } // коротший таймаут: усе разом має вкластися в maxDuration 60 с
+    return { ok: false, err: 'порожня відповідь' };
   } catch (e) {
-    return { ok: false, err: e.name === 'AbortError' ? 'немає відповіді за 25 с' : 'немає зв’язку' };
+    return { ok: false, err: e.name === 'AbortError' ? 'немає відповіді за ' + ms / 1000 + ' с' : 'немає зв’язку' };
   } finally { to.done(); }
 }
 
