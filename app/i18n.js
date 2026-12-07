@@ -392,7 +392,7 @@ export const DE = {
  "Іконка": "Symbol",
  "Без іконки": "Ohne Symbol",
  "У лінійку": "Liniert",
- "Кулькова": "Kugelschreiber",
+ "Кулькова": "Kuli",
  "Перова": "Füller",
  "Олівець": "Bleistift",
  "Пензель": "Pinsel",
