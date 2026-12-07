@@ -28,6 +28,15 @@ const DNF = ['неділя', 'понеділок', 'вівторок', 'сере
 const AREA = { study: 'Навчання', work: 'Робота', personal: 'Особисте', health: 'Здоров’я', home: 'Побут' };
 const REP = { none: 'Не повторювати', daily: 'Щодня', weekdays: 'У будні', weekly: 'Щотижня' };
 const REPS = { daily: 'щодня', weekdays: 'у будні', weekly: 'щотижня' };
+// «Писати в потоці»: за скільки мс літера повністю тане (= тривалість анімації .ftx span) і скільки останніх символів малюємо
+const FLOW_MS = 4500, FLOW_N = 160;
+let flSeg; try { flSeg = new Intl.Segmenter(undefined, { granularity: 'grapheme' }); } catch (e) { flSeg = null; }
+const flowGraphemes = str => flSeg ? [...flSeg.segment(str)].map(g => ({ i: g.index, s: g.segment })) : (() => { const r = []; let i = 0; for (const s of str) { r.push({ i, s }); i += s.length; } return r; })();
+// одна літера потоку: затримку анімації рахуємо ОДИН раз при монтуванні — інакше під час друку вік літери враховувався б двічі
+function FlCh({ t, c }) {
+  const [d] = useState(() => t - Date.now());
+  return d <= -FLOW_MS ? <span className="gone">{c}</span> : <span style={{ animationDelay: d + 'ms' }}>{c}</span>;
+}
 // кольори папок = токени стилю C (у даних hex, малюються CSS-змінні, див. docs.js PALETTE_C)
 const ACCENTS = PALETTE_C.map(x => x[0]);
 // accent і font зафіксовані (акцент і шрифт задаються в globals.css); поля лишаються в даних для сумісності із синхронізацією, але ігноруються.
@@ -346,6 +355,9 @@ function App() {
   const [tick, setTick] = useState(0);
   const [migr, setMigr] = useState(false); // одноразовий рядок після міграції налаштувань
   const taRef = useRef(null);
+  // «Писати в потоці»: час появи кожного символу — щоб літери тануть самі, за часом, а не за кількістю слів
+  const flRef = useRef({ t: '', ts: [] });
+  const flComp = useRef(false);
   const stRef = useRef(null);
   const sheetPrev = useRef(null);
   const revKey = useRef(null);
@@ -560,6 +572,8 @@ function App() {
     const f = () => { const w = el.clientWidth; setRc(w < 600 ? 's' : w < 860 ? 'm' : w < 1120 ? 'l' : 'xl'); };
     f(); const ro = new ResizeObserver(f); ro.observe(el); return () => ro.disconnect();
   }, [ready]);
+  // «Писати в потоці»: autoFocus ставить курсор на початок наявного тексту (подія select при цьому не приходить) — переносимо в кінець
+  useEffect(() => { const t = taRef.current; if (flow && t) { const L = t.value.length; t.setSelectionRange(L, L); } }, [flow, nview]);
   if (!ready) return null;
 
   const now = new Date();
@@ -616,6 +630,17 @@ function App() {
   };
   const closeNote = () => { setNotes(notes.filter(n => n.text.trim())); setNview(null); setNtext(''); setFlow(false); };
   const newNote = flowMode => { openNote('new'); setFlow(flowMode); };
+  // нові символи (після спільного початку зі старим текстом) отримують поточний час; решта зберігає свій
+  const flowIn = v => {
+    const fl = flRef.current, o = fl.t, m = Math.min(o.length, v.length); let p = 0;
+    while (p < m && o[p] === v[p]) p++;
+    fl.ts = fl.ts.slice(0, p).concat(Array(v.length - p).fill(Date.now())); fl.t = v; setNtext(v);
+  };
+  // курсор у потоці завжди в кінці: дописуємо, а не вставляємо в середину
+  // вхід у потік: наявний текст одразу «розтанув» (навіть якщо щойно писали в цій нотатці)
+  const enterFlow = () => { flRef.current = { t: ntext, ts: Array(ntext.length).fill(0) }; setFlow(true); };
+  // під час IME-композиції (японська, китайська…) курсор не чіпаємо — інакше композиція рветься
+  const flowEnd = e => { if (flComp.current) return; const t = e.target, L = t.value.length; if (t.selectionStart !== L || t.selectionEnd !== L) t.setSelectionRange(L, L); };
   const delNote = () => { setNotes(notes.filter(n => n.id !== nview)); setNview(null); setNtext(''); setFlow(false); };
   // expanded=false: sheet відкривається з полем швидкого вводу зверху і згорнутою повною формою (FAB на телефоні)
   const openNew = (expanded = true, kind) => { sheetPrev.current = document.activeElement; setF({ ...EMPTY, ...(kind ? { kind } : null), due: selDate !== today ? selDate : '', folder: tab === 'folders' && typeof fview === 'number' ? fview : '' }); setMore(expanded !== false); setSheet('new'); };
@@ -1937,12 +1962,22 @@ function App() {
       })()}
       {nview != null && <div className="nv">
         <div className="nvbar"><button className="chip" onClick={closeNote}>{tr("Закрити")}</button><span className="sub">{ntext.split(/\s+/).filter(Boolean).length} {tr(" слів")}</span>
-          {flow ? <button className="chip" onClick={() => setFlow(false)}>{tr("Готово")}</button> : <button className="chip" onClick={() => setFlow(true)}>{tr("Писати в потоці")}</button>}</div>
-        {flow ? (() => { const ws = ntext.split(/\s+/).filter(Boolean); const tail = ws.slice(-7); return (
+          {flow ? <button className="chip" onClick={() => setFlow(false)}>{tr("Готово")}</button> : <button className="chip" onClick={enterFlow}>{tr("Писати в потоці")}</button>}</div>
+        {flow ? (() => {
+          // відкрили наявний текст у потоці — старі літери вже «розтанули», видно тільки нові
+          const fl = flRef.current; if (fl.t !== ntext) { fl.t = ntext; fl.ts = Array(ntext.length).fill(0); }
+          // по графемах, а не по UTF-16: емодзі (пари, ZWJ, тон шкіри) не розпадаються на «�»
+          let from = Math.max(0, ntext.length - FLOW_N); const cc = ntext.charCodeAt(from); if (cc >= 0xDC00 && cc <= 0xDFFF) from++;
+          const vis = [];
+          for (const { i, s } of flowGraphemes(ntext.slice(from))) {
+            let t = 0; for (let k = from + i; k < from + i + s.length; k++) t = Math.max(t, fl.ts[k] || 0);
+            vis.push(<FlCh key={(from + i) + ':' + t} t={t} c={s === '\n' || s === '\t' ? ' ' : s} />);
+          }
+          return (
           <div className="flow" onClick={() => taRef.current && taRef.current.focus()}>
-            <textarea ref={taRef} className="hid" autoFocus value={ntext} onChange={e => setNtext(e.target.value)} />
-            <div className="fade">{tail.map((w, i) => <span key={ws.length - tail.length + i} style={{ opacity: Math.pow((i + 1) / tail.length, 2) }}>{w} </span>)}<span className="cur" /></div>
-            <div className="sub fh">{tr("Пишіть без зупинки. Текст з’явиться, коли натиснете «Готово»")}</div>
+            <textarea ref={taRef} className="hid" autoFocus value={ntext} onChange={e => flowIn(e.target.value)} onSelect={flowEnd} onFocus={flowEnd} onCompositionStart={() => { flComp.current = true; }} onCompositionEnd={e => { flComp.current = false; flowEnd(e); }} aria-describedby="flow-h" aria-label={tr("Писати в потоці")} />
+            <div className="fline" aria-hidden="true"><span className="ftx">{vis}<i className="cur" /></span></div>
+            <div className="sub fh" id="flow-h">{tr("Пишіть без зупинки. Текст з’явиться, коли натиснете «Готово»")}</div>
           </div>); })() : <>
           <textarea className="ned" value={ntext} onChange={e => setNtext(e.target.value)} placeholder={tr("Почніть писати…")} />
           {folders.length > 0 && <select value={(notes.find(n => n.id === nview) || {}).folder || ''} onChange={e => setNotes(notes.map(n => n.id === nview ? { ...n, folder: e.target.value === '' ? '' : Number(e.target.value) } : n))} style={{ marginBottom: 10 }}><option value="">{tr("Без папки")}</option>{folders.map(fo => <option key={fo.id} value={fo.id}>{fo.name}</option>)}</select>}
