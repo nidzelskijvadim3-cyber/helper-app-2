@@ -623,7 +623,7 @@ export default function Assistant(props) {
         </div>}
         <label className="vh" htmlFor={side ? 'a-in-side' : 'a-in'}>{tr("Запит до Помічника")}</label>
         <textarea id={side ? 'a-in-side' : 'a-in'} ref={taRef} className="a-ta" rows={1} value={inp} disabled={!online}
-          placeholder={!online ? tr("Немає зв’язку") : learn ? tr("Що хочете зрозуміти?") : ctx ? tr("Запитайте про матеріал…") : saved ? tr("Уточніть або попросіть ще…") : tr("Запитайте або попросіть щось зробити…")}
+          placeholder={!online ? tr("Немає зв’язку") : learn ? tr("Що хочете зрозуміти?") : ctx ? tr("Запитайте про матеріал…") : saved ? tr("Уточніть або попросіть ще…") : tr("Запитайте що завгодно")}
           aria-describedby={!online ? 'a-off' : undefined}
           onChange={e => setInp(e.target.value)} onKeyDown={onKey} />
         <div className="a-bar">
