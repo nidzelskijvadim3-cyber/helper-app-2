@@ -1458,7 +1458,7 @@ function App() {
               <p className="rv-p">{[revQ.nNew ? tf(plural(revQ.nNew, "{a} нова", "{a} нові", "{a} нових"), { a: revQ.nNew }) : "", revQ.list.length - revQ.nNew ? tf("{b} на повтор", { b: revQ.list.length - revQ.nNew }) : ""].filter(Boolean).join(" · ")}</p>
               <button className="btn-a rv-go full" onClick={() => startRev(null)}>{tr("Почати повторення")}</button>
             </section>
-              : <section className="rv2 one" aria-labelledby="rv-h"><h2 className="vh" id="rv-h">{tr("Сьогодні повторити")}</h2>
+              : cards.length > 0 && <section className="rv2 one" aria-labelledby="rv-h"><h2 className="vh" id="rv-h">{tr("Сьогодні повторити")}</h2>
                 <p className="rv2-one">{cards.length ? tr("На сьогодні все повторено") + (tomorrowN ? ' · ' + tfp(tomorrowN, ["Завтра: {n} картка", "Завтра: {n} картки", "Завтра: {n} карток"]) : '') : tr("Наборів карток ще немає")}</p>
                 {(() => { const ah = srsQueue(cards, { now: nowTs, limit: newLim, ahead: true }).list.length; return ah > 0 ? <button className="btn2" onClick={() => startRev(null)}>{tr("Продовжити вивчення")} · {ah}</button> : null; })()}
               </section>}

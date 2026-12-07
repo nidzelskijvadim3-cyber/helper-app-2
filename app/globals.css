@@ -50,6 +50,7 @@
   /* ---- радіуси ---- */
   --r-xs:4px;--r-sm:10px;--r-md:14px;--r-lg:20px;--r-xl:24px;--r-pill:999px;
   --r-card:28px;--r-float:32px;--r-composer:28px; /* нове */
+  --r-item:var(--r-md); /* рамки: внутрішній елемент картки (рядок, плитка підказки) */
   --r-12:var(--r-md);--r-14:var(--r-md);--r-16:var(--r-lg);--r-20:var(--r-lg); /* старі імена = псевдоніми */
 
   /* ---- відступи (4-кратна шкала) ---- */
@@ -59,7 +60,7 @@
   --line:1px;--line-strong:1.5px;--stroke-icon:1.7;--strip:3px;--dot:8px;
 
   /* ---- тіні ---- */
-  --shadow-card:0 8px 32px rgba(0,0,0,.30); /* нове */
+  --shadow-card:0 1px 2px rgba(0,0,0,.18); /* рамки: м’яка тінь секційної картки замість 0 8px 32px (менше «фінтех-скла») */
   --shadow-float:0 12px 40px rgba(0,0,0,.45); /* нове */
   --shadow-1:var(--shadow-float);--shadow-2:var(--shadow-float);
   --shadow-fab:var(--shadow-1);--shadow-bar:var(--shadow-1);--shadow-pop:var(--shadow-2);
@@ -91,7 +92,7 @@
   --segon:#FFFFFF;--selection-bg:rgba(91,59,232,.22);--scrim:rgba(24,21,46,.32);
   --c-study:#3451D1;--c-study-bg:#DEE5FF;--c-study-sub:#2A3FA6;--c-work:#0B7A6E;--c-work-bg:#D3EFEA;--c-work-sub:#0A5A52;--c-personal:#B02C7E;--c-personal-bg:#F8DDEE;--c-personal-sub:#86205F;--c-health:#2F7D32;--c-health-bg:#DCEFDC;--c-health-sub:#245F27;--c-home:#A15C00;--c-home-bg:#F8E8D0;--c-home-sub:#774300;
   --hover:rgba(24,21,46,.05);--press:rgba(24,21,46,.10);--glass:rgba(255,255,255,.86);
-  --shadow-card:0 8px 32px rgba(60,40,140,.10);--shadow-float:0 12px 40px rgba(60,40,140,.18);
+  --shadow-card:0 1px 2px rgba(60,40,140,.06),0 2px 8px rgba(60,40,140,.05);--shadow-float:0 12px 40px rgba(60,40,140,.18);
   --shadow-page:0 0 0 1px rgba(28,27,24,.08),0 1px 3px rgba(28,27,24,.08);
   --chat-veil:rgba(250,248,255,.74);--um-bg:#EDE8FF;--um-tx:#18152E;--composer-bg:rgba(255,255,255,.92);--composer-bd:rgba(24,21,46,.12);--code-bg:rgba(24,21,46,.06);
   --mark-grad:linear-gradient(135deg,#7B5CFF 0%,#5B3BE8 55%,#3451D1 100%);--on-mark:#FFFFFF;--ok-soft:#DDF1E3;
@@ -110,7 +111,7 @@
   --segon:#FFFFFF;--selection-bg:rgba(91,59,232,.22);--scrim:rgba(24,21,46,.32);
   --c-study:#3451D1;--c-study-bg:#DEE5FF;--c-study-sub:#2A3FA6;--c-work:#0B7A6E;--c-work-bg:#D3EFEA;--c-work-sub:#0A5A52;--c-personal:#B02C7E;--c-personal-bg:#F8DDEE;--c-personal-sub:#86205F;--c-health:#2F7D32;--c-health-bg:#DCEFDC;--c-health-sub:#245F27;--c-home:#A15C00;--c-home-bg:#F8E8D0;--c-home-sub:#774300;
   --hover:rgba(24,21,46,.05);--press:rgba(24,21,46,.10);--glass:rgba(255,255,255,.86);
-  --shadow-card:0 8px 32px rgba(60,40,140,.10);--shadow-float:0 12px 40px rgba(60,40,140,.18);
+  --shadow-card:0 1px 2px rgba(60,40,140,.06),0 2px 8px rgba(60,40,140,.05);--shadow-float:0 12px 40px rgba(60,40,140,.18);
   --shadow-page:0 0 0 1px rgba(28,27,24,.08),0 1px 3px rgba(28,27,24,.08);
   --chat-veil:rgba(250,248,255,.74);--um-bg:#EDE8FF;--um-tx:#18152E;--composer-bg:rgba(255,255,255,.92);--composer-bd:rgba(24,21,46,.12);--code-bg:rgba(24,21,46,.06);
   --mark-grad:linear-gradient(135deg,#7B5CFF 0%,#5B3BE8 55%,#3451D1 100%);--on-mark:#FFFFFF;--ok-soft:#DDF1E3;
@@ -3156,3 +3157,62 @@ input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)
 .accc-del .hint{margin-top:var(--s-2)}
 /* Телефон: поки відкрита клавіатура, нижнього таб-бару немає — над клавіатурою лише поле вводу */
 @media (max-width:767px){html.kb-open .nav{display:none}html.kb-open .asst.tab{height:calc(100vh - 24px - env(safe-area-inset-top));height:calc(100dvh - 24px - env(safe-area-inset-top))}}
+
+/* ===================== Система рамок (frames) — одна для всіх 5 вкладок, телефон і iPad =====================
+   1. Секційна картка — верхній контейнер сторінки (.card, .td-tasks, .lrn2 .lsec, .wk2, .mo2-g, .msec, .wkl-sec, .alarm, .a-hcol…):
+      фон --surface, рамка 1px --glass-bd, радіус --r-card (28), тінь --shadow-card — лише м’яка 1–2 px (без «фінтех-скла»).
+      Відступ усередині: 16 на телефоні / 20 від 600 px області. Заголовок секції — один стиль: --fs-t3, 600, --tx.
+   2. Внутрішній елемент — рядки, плитки, підказки (.exr2, .dkr2, .tsr, .setn-i, .sb, .wkl-r, .a-st): радіус --r-item (= --r-md, 14),
+      без тіні; або без рамки з --hover при наведенні, або тонка лінія --bd2.
+   3. Плаваючі шари — меню, тости, аркуші, поповери (.sheet, .toast, .tmenu-l, .a-menu, .aip, .nav): --glass + blur, --shadow-float,
+      радіус --r-float (аркуші, панелі) / --r-lg (меню). Без змін.
+   Чат Помічника — без рамки (телефон і iPad). */
+
+/* 1. секційні картки: радіус і відступ */
+.alarm,.wkl-sec,.a-hcol{border-radius:var(--r-card)}
+.td-tasks,.lrn2 .lsec,.lrn2 .tsc,.lrn2 .rv2,.wkl-sec{padding:var(--s-4)!important}
+.lrn2 .rv2.one{border:var(--line) solid var(--glass-bd);border-radius:var(--r-card);box-shadow:var(--shadow-card)}
+/* «Шкала» і цифри «План · День» — той самий відступ 16 / 20, заголовок — той самий відступ знизу */
+.tl2{padding:var(--s-4) var(--s-4) 0!important}
+.tl2 .tsh{margin-bottom:var(--s-3)}
+.today.plan-day .td-sum.td-stats{padding:var(--s-4)}
+@container region (min-width:600px){.tl2{padding:var(--s-5) var(--s-5) 0!important}.today.plan-day .td-sum.td-stats{padding:var(--s-5)}}
+/* відстань між секційними картками: 12 на телефоні (як на «Сьогодні»), без подвоєння margin + gap */
+.lrn2 .lrn-l>section{margin:0 0 var(--s-3)!important}
+.lrn2 .lrn-l>section:last-child{margin-bottom:0!important}
+@container region (max-width:599px){
+  .lrn2{gap:var(--s-3)}
+  /* «Сьогодні» на телефоні: порожні рядки сітки (немає «Бракує часу» / плиток) не додають зайвих 12 px */
+  .td-grid:not(:has(.td-also)):not(:has(.td-alarm)){grid-template-areas:"now" "tasks" "tl"}
+  .td-grid:not(:has(.td-also)):has(.td-alarm){grid-template-areas:"now" "alarm" "tasks" "tl"}
+  .td-grid:has(.td-also):not(:has(.td-alarm)){grid-template-areas:"now" "also" "tasks" "tl"}
+}
+@container region (min-width:600px){.td-tasks,.lrn2 .lsec,.lrn2 .tsc,.lrn2 .rv2{padding:var(--s-5)!important}}
+/* заголовок секції — як «Задачі» на «Сьогодні» */
+.tsh h2,.tsc-hd h2,.lrn2 .lsec-h,.msh-t,.a-hct2{font-family:var(--font-body);font-size:var(--fs-t3);font-weight:var(--fw-semibold);line-height:var(--lh-head);letter-spacing:-.01em;color:var(--tx);text-transform:none}
+.lrn2 .lsec-h{padding:0;margin:0 0 10px}
+.tsc-hd{margin-bottom:var(--s-3)}
+/* порожні стани всередині картки — однаково: рядок 500 + підказка, зліва */
+.lrn2 .lsec>.sub{margin:0 0 4px;font-size:var(--fs-sm);font-weight:var(--fw-medium);color:var(--tx)}
+.tsc-e{padding:0;text-align:left}
+.tsc-e .hint{justify-content:flex-start}
+.tsc-e .rv2-one{margin:0 0 4px}
+/* Матеріали: порожній стан — картка з дією «Створити» (на телефоні; на iPad він уже в панелі .m-main) */
+.mempty-card p:first-child{color:var(--tx);font-weight:var(--fw-medium)}
+.mempty-card .btn2{gap:6px;margin-top:var(--s-3)}
+@container region (min-width:600px){.mempty-card .btn2{display:none}} /* на iPad «Створити» вже є в шапці */
+@container region (max-width:599px){.mempty-card{margin:0 0 var(--s-3);padding:var(--s-4);border:var(--line) solid var(--glass-bd);border-radius:var(--r-card);background:var(--surface);box-shadow:var(--shadow-card)}}
+
+/* 2. внутрішні елементи */
+.exr2,.dkr2,.tsr,.tsr-o,.setn-i,.sb,.wkl-r{border-radius:var(--r-item)}
+.lrn2 .lsec>.exr2,.lrn2 .lsec>.dkr2{width:auto!important;margin:0 calc(-1 * var(--s-3))!important}
+.tsr{background:none;border-color:var(--bd2)}
+.tsc .lsec{gap:var(--s-2)}
+.a-st{border-radius:var(--r-item);background:var(--surface);border-color:var(--bd2);box-shadow:none}
+.a-st.hot{background:linear-gradient(var(--accent-soft),var(--accent-soft)),var(--surface)}
+
+/* 3. плаваюче: кнопка «вниз» у чаті — тінь плаваючого шару */
+.a-jump{box-shadow:var(--shadow-float)}
+
+/* Помічник на iPad: чат без рамки, як на телефоні; рамку має лише колонка розмов */
+.asst.tab.wide .a-main{background:none;border:0;border-radius:0;box-shadow:none}
