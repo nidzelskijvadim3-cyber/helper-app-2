@@ -173,6 +173,14 @@ const EI = {
   clock: <><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></>,
   star: <path d="M12 4l2.5 5 5.5.8-4 3.9.9 5.5L12 16.6 7.1 19.2l.9-5.5-4-3.9 5.5-.8z" />,
   search: <><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></>,
+  // типи пера: силует наконечника, вістря донизу
+  nib_ball: <><path d="M9 2.5h6V13H9z" /><path d="M9 13l2.2 5.5h1.6L15 13" /><circle cx="12" cy="20.6" r="1" fill="currentColor" stroke="none" /></>,
+  nib_fountain: <><path d="M12 2.5l5.5 8.5L12 21.5 6.5 11z" /><circle cx="12" cy="11.5" r="1.3" /><path d="M12 13v8.5" /></>,
+  nib_fineliner: <><path d="M8.5 2.5h7V14h-7z" /><path d="M10.5 14v4h3v-4" /><path d="M12 18v3.5" /></>,
+  nib_brush: <><path d="M11 2.5h2V10h-2z" /><path d="M9.5 10h5v3h-5z" /><path d="M9.5 13c0 3.5 1.2 6 2.5 8.5 1.3-2.5 2.5-5 2.5-8.5" /></>,
+  nib_calli: <><path d="M8.5 2.5h7V11h-7z" /><path d="M8.5 11l1 6.5L16 20l-.5-9" /><path d="M9.5 17.5L16 20" strokeWidth="2.6" /></>,
+  nib_felt: <><path d="M8 2.5h8V12H8z" /><path d="M9.5 12v4.5a2.5 2.5 0 0 0 5 0V12" /></>,
+  nib_chisel: <><path d="M8 2.5h8V12H8z" /><path d="M9.5 12v8l5-3V12" /></>,
   grid: <><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></>,
   list: <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
@@ -2237,7 +2245,7 @@ function Editor({ doc, onSave, onClose, onAsk, aiCall, aiOn, onAiClose, startPag
         </> : <>
           <div className="pop-t">{toolLabel(ctool)}</div>
           {ctool === 'shape' && <div className="prow" role="group" aria-label={tr("Фігура")}>{SHAPES.map(k => <IB key={k} n={k} label={tr(SHAPEN[k])} on={shape === k} pressed={shape === k} onClick={() => { setShape(k); setTool('shape'); }} />)}</div>}
-          {TOOLCFG[ctool].nibs.length > 1 && <div className="prow" role="group" aria-label={tr("Тип")}>{TOOLCFG[ctool].nibs.map(k => <button key={k} className={'chip sm' + (nib === k ? ' on' : '')} aria-pressed={nib === k} onClick={() => upd(ctool, { nib: k })}>{tr(NIBN[k])}</button>)}</div>}
+          {TOOLCFG[ctool].nibs.length > 1 && <div className="nibrow" role="group" aria-label={tr("Тип")}>{TOOLCFG[ctool].nibs.map(k => <button key={k} type="button" className={'nibt' + (nib === k ? ' on' : '')} aria-pressed={nib === k} title={tr(NIBN[k])} onClick={() => upd(ctool, { nib: k })}><EIcon n={'nib_' + k} size={26} /><span>{tr(NIBN[k])}</span></button>)}</div>}
           <div className="pop-l" id="pl-fav">{ctool === 'tape' ? tr("Колір стрічки") : tr("Улюблені кольори")}</div>
           <div className="prow fav-row" role="group" aria-labelledby="pl-fav">{favRow}</div>
           {!TOOLCFG[ctool].fixed && <div className="ipal" role="group" aria-label={tr("Палітра")}>
