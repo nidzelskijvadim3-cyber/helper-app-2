@@ -432,6 +432,21 @@ function App() {
     sync();
     return () => { mo.disconnect(); document.removeEventListener('focusin', onFocus); document.removeEventListener('pointerdown', onDown, true); document.removeEventListener('click', onDown, true); };
   }, []);
+  // Екранна клавіатура на телефоні: поки фокус у полі вводу, нижній таб-бар ховається (iOS піднімає fixed-панель над клавіатурою
+  // і після закриття іноді лишає її вгорі). Після виходу з поля — повертаємо прокрутку вікна, щоб iOS перерахував розкладку.
+  useEffect(() => {
+    const root = document.documentElement, vv = window.visualViewport;
+    const ED = 'input:not([type]),input[type=text],input[type=search],input[type=email],input[type=url],input[type=tel],input[type=password],input[type=number],textarea,[contenteditable]:not([contenteditable=false])';
+    const isEd = el => !!(el && el.matches && el.matches(ED));
+    let t = 0, wasKb = false;
+    const on = e => { if (isEd(e.target)) { clearTimeout(t); root.classList.add('kb-open'); } };
+    const close = () => { root.classList.remove('kb-open'); window.scrollTo(window.scrollX, window.scrollY); };
+    const off = () => { clearTimeout(t); t = setTimeout(() => { if (!isEd(document.activeElement)) close(); }, 300); };
+    // Клавіатуру сховали жестом без blur (поле лишилось у фокусі) — повертаємо таб-бар за висотою visualViewport.
+    const onVv = () => { const kb = vv.height < window.innerHeight - 120; if (wasKb && !kb && root.classList.contains('kb-open')) close(); wasKb = kb; };
+    document.addEventListener('focusin', on); document.addEventListener('focusout', off); if (vv) vv.addEventListener('resize', onVv);
+    return () => { clearTimeout(t); document.removeEventListener('focusin', on); document.removeEventListener('focusout', off); if (vv) vv.removeEventListener('resize', onVv); root.classList.remove('kb-open'); };
+  }, []);
   // лінія «зараз» на шкалі дня: перемальовувати раз на хвилину
   useEffect(() => { const iv = setInterval(() => setTick(x => x + 1), 60000); return () => clearInterval(iv); }, []);
   useEffect(() => { if (ready) { try { localStorage.setItem(nsKey('helper-next'), JSON.stringify({ items, cap, chats: chats.slice(0, 50), chatCur, aiLast: lastMat, start, day, cards, notes, tests, folders, ui })); } catch (e) {} } }, [items, cap, chats, chatCur, lastMat, start, day, cards, notes, tests, folders, ui, ready]);

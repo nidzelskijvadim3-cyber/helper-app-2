@@ -70,7 +70,7 @@ await ok('Claude недоступний → 502 з людським тексто
 
 // ---------- Gemini (потік) і перехід на DeepSeek. Мережу Google/DeepSeek підміняємо, ключі фіктивні. ----------
 const realFetch = globalThis.fetch;
-let gem = 'ok', gemUrl = '';
+let gem = 'ok', gemUrl = '', dsEmpty = false; const dsCalls = [];
 globalThis.fetch = async (url, opts) => {
   const u = String(url);
   if (u.includes('generativelanguage.googleapis.com')) {
@@ -80,6 +80,7 @@ globalThis.fetch = async (url, opts) => {
     const ev = t => 'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: t }], role: 'model' } }] }) + '\r\n\r\n';
     return new Response(new ReadableStream({ start(c) { c.enqueue(enc.encode(ev('{"reply":"Gem') + ev('ini!"}').slice(0, 20))); c.enqueue(enc.encode(ev('ini!"}').slice(20))); c.close(); } }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
   }
+  if (u.includes('api.deepseek.com') && dsEmpty) { const b = JSON.parse(opts.body); dsCalls.push(!!b.response_format); return new Response(JSON.stringify({ choices: [{ message: { content: b.response_format ? '' : '{"reply":"DS2"}' } }] }), { status: 200, headers: { 'content-type': 'application/json' } }); }
   if (u.includes('api.deepseek.com')) return new Response(JSON.stringify({ choices: [{ message: { content: '{"reply":"DS"}' } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
   return realFetch(url, opts);
 };
@@ -101,6 +102,13 @@ await ok('Gemini: ліміт безкоштовного рівня (429) → в�
   const d = await r.json();
   assert.equal(d.ai, 'deepseek');
   assert.equal(d.text, '{"reply":"DS"}');
+});
+await ok('DeepSeek: порожній JSON-режим → один повтор без response_format', async () => {
+  dsEmpty = true;
+  const r = await call({ mode: 'chat', stream: true, ctx, messages: [{ role: 'user', text: 'Привіт' }] });
+  const d = await r.json();
+  assert.equal(d.text, '{"reply":"DS2"}');
+  assert.deepEqual(dsCalls, [true, false]);
 });
 globalThis.fetch = realFetch;
 

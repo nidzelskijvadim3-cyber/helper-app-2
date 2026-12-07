@@ -868,10 +868,7 @@ button.flip{width:100%;font:inherit;color:var(--tx);cursor:pointer;flex:1;max-he
 /* область розмови: прокрутка + поле внизу; контейнер achat — вузька (телефон, панель) чи широка розкладка */
 .a-chat{position:relative;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;container:achat/inline-size}
 .a-chat>.a-body{padding:var(--s-6) var(--s-6) var(--s-8)}
-.asst.tab:not(.wide) .a-chat{background:var(--chat-veil);border:var(--line) solid var(--glass-bd);border-radius:var(--r-card);box-shadow:var(--shadow-card)}
-.asst.tab:not(.wide) .a-chat>.a-body{border-radius:var(--r-card) var(--r-card) 0 0}
 .asst.tab>.a-body{margin:0 -4px;padding:0 4px}
-.asst.tab:not(.wide) .a-dock{border-radius:0 0 var(--r-card) var(--r-card)}
 .a-col{width:100%;max-width:var(--chat-w);margin:0 auto}
 
 /* старт (нова розмова) */
@@ -3157,5 +3154,5 @@ input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)
 .accc-r{flex-wrap:wrap}
 .accc-del{margin-top:var(--s-5);padding-top:var(--s-4);border-top:1px solid var(--bd2)}
 .accc-del .hint{margin-top:var(--s-2)}
-/* Історія чатів на власному тлі, щоб не зливалася з фоном сторінки */
-.asst.tab>.a-body{background:var(--chat-veil);border-radius:var(--r-card);padding:var(--s-4)}
+/* Телефон: поки відкрита клавіатура, нижнього таб-бару немає — над клавіатурою лише поле вводу */
+@media (max-width:767px){html.kb-open .nav{display:none}html.kb-open .asst.tab{height:calc(100vh - 24px - env(safe-area-inset-top));height:calc(100dvh - 24px - env(safe-area-inset-top))}}
