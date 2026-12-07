@@ -563,7 +563,7 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;bac
 .mc-x{position:absolute;right:-8px;bottom:-8px;width:36px;height:36px;border-radius:var(--r-12);border:0;background:none;color:var(--tx2);display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer}
 .mc-x::after{content:"";position:absolute;left:50%;top:50%;width:44px;height:44px;transform:translate(-50%,-50%)}
 @media (hover:hover){.mc-x:hover{color:var(--tx);background:var(--fill)}}
-.mrow{display:flex;gap:12px;overflow-x:auto;margin:0 -20px;padding:0 20px 8px;scrollbar-width:none}
+.mrow{display:flex;gap:12px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;touch-action:pan-x pan-y;margin:0 -16px;padding:0 16px 12px;scrollbar-width:none}
 .mrow::-webkit-scrollbar{display:none}
 .mrow .mc{width:104px;flex:none}
 .mgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 12px}
@@ -591,7 +591,7 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;bac
 @media (hover:hover){.fnew:hover{color:var(--tx);border-color:var(--tx2)}}
 /* інструменти папки (лише при ≥ 6 матеріалах) */
 .mtools{display:flex;flex-direction:column;gap:6px;margin-bottom:18px}
-.mt-types{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -20px;padding:4px 20px}
+.mt-types{display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;margin:0 -16px;padding:4px 16px}
 .mt-types::-webkit-scrollbar{display:none}
 .mt-types .pill,.mt-more .pill{flex:none;white-space:nowrap}
 .mt-more{display:flex;align-items:center;gap:6px;padding-top:4px}
