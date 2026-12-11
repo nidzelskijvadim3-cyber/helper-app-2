@@ -6,6 +6,7 @@
 import { useState, useEffect, useRef, useLayoutEffect } from 'react';
 import { t as tr, getLang } from './i18n';
 import { AText } from './assistant';
+import { partialReply, liveOf } from './aistream';
 
 export const AIC_MAX = 6;
 const W = 360, M = 12;
@@ -33,7 +34,7 @@ const ACTS = [
 ];
 const LANGS = [['de', 'Німецькою (DE)', 'німецькою'], ['uk', 'Українською (UA)', 'українською'], ['en', 'Англійською (EN)', 'англійською']];
 const clean = raw => String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
-const replyOf = raw => { try { const o = JSON.parse(clean(raw)); if (o && typeof o.reply === 'string') return o.reply; } catch (e) {} return String(raw || ''); };
+const replyOf = raw => { try { const o = JSON.parse(clean(raw)); if (o && typeof o.reply === 'string') return o.reply; } catch (e) {} return partialReply(raw) || String(raw || ''); };
 // текст для сторінки / буфера: без розмітки Markdown (формули $…$ лишаються як є)
 export const mdPlain = s => String(s || '').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1').replace(/^\s*[-*•]\s+/gm, '• ').replace(/\n{3,}/g, '\n\n').trim();
 
@@ -43,6 +44,8 @@ export default function InlineAI({ ctx, saved, sheet, anchor, avoid, bounds, cal
   const [msgs, setMsgs] = useState(() => (saved && saved.msgs) || []);
   const [ctxOn, setCtxOn] = useState(() => (saved ? saved.ctxOn !== false : true));
   const [busy, setBusy] = useState(false);
+  const [live, setLive] = useState(''); // відповідь, що ще друкується (потік)
+  const liveRef = useRef(''); // те саме для «Стоп»: уже надрукований текст не зникає
   const [err, setErr] = useState(null);
   const [fb, setFb] = useState(!!(saved && saved.fb));
   const [inp, setInp] = useState('');
@@ -117,28 +120,28 @@ export default function InlineAI({ ctx, saved, sheet, anchor, avoid, bounds, cal
       : { left: Math.round(s.left), top: Math.round(s.top), width: Math.round(w), maxHeight: Math.round(Math.min(560, B.h - s.top - M)) };
     if (!pos || pos.left !== np.left || pos.top !== np.top || pos.bottom !== np.bottom || pos.width !== np.width || pos.maxHeight !== np.maxHeight) setPos(np);
   });
-  useEffect(() => { const b = bodyRef.current; if (b) b.scrollTop = b.scrollHeight; }, [msgs.length, busy, err]);
+  useEffect(() => { const b = bodyRef.current; if (b) b.scrollTop = b.scrollHeight; }, [msgs.length, busy, err, live]);
 
   const ask = async list => {
     if (!online || busy) return;
-    setErr(null); setBusy(true); onSay(tr("Думаю…"));
+    setErr(null); setBusy(true); setLive(''); liveRef.current = ''; onSay(tr("Думаю…"));
     const a = new AbortController(); ac.current = a;
     try {
       const sel = ctxOn && ctx.text ? '\n\n' + tr("Текст з виділення") + ':\n"""\n' + String(ctx.text).slice(0, 12000) + '\n"""' : '';
       const messages = list.map((m, i) => (i === 0 && m.role === 'user' ? { role: 'user', text: m.text + sel, ...(ctxOn && ctx.snap ? { images: [ctx.snap], imageLabels: [(ctx.whole ? 'Сторінка, с. ' : 'Виділене, с. ') + ctx.page] } : {}) } : { role: m.role, text: m.text }));
-      const d = await call({ mode: 'inline', messages, ctx: {} }, a.signal);
+      const d = await call({ mode: 'inline', messages, ctx: {} }, a.signal, r => { liveRef.current = liveOf(r); setLive(liveRef.current); });
       const text = replyOf(d.text).trim() || tr("Порожня відповідь");
       setMsgs([...list, { role: 'model', text }]); setFb(!!d.fb);
       onSay(tr("Відповідь готова"));
     } catch (e) {
-      if (e && e.name === 'AbortError') { setMsgs(list.length > 1 ? list : []); onSay(tr("Зупинено.")); }
+      if (e && e.name === 'AbortError') { const got = liveRef.current.trim(); setMsgs(got ? [...list, { role: 'model', text: got + ' …' }] : (list.length > 1 ? list : [])); onSay(tr("Зупинено.")); }
       else {
         // D11: про інтернет — лише коли його справді немає (мережева помилка, офлайн); 5xx — сервіс недоступний
         const net = !e || e.code === 0 || (typeof navigator !== 'undefined' && navigator.onLine === false);
         setMsgs(list); setErr(e && e.code === 401 ? e.message : net ? tr("Не вдалося отримати відповідь. Перевірте інтернет і спробуйте ще раз.") : tr("Помічник зараз недоступний. Спробуйте пізніше.")); onSay(tr("Помилка"));
       }
     }
-    ac.current = null; setBusy(false);
+    ac.current = null; setBusy(false); setLive(''); liveRef.current = '';
   };
   const send = q => { const t = String(q || '').trim(); if (!t || full || busy) return; setTrOpen(false); setInp(''); ask([...msgs, { role: 'user', text: t }]); };
   const retry = () => { const list = msgs[msgs.length - 1] && msgs[msgs.length - 1].role === 'model' ? msgs.slice(0, -1) : msgs; if (list.length) ask(list); };
@@ -190,8 +193,9 @@ export default function InlineAI({ ctx, saved, sheet, anchor, avoid, bounds, cal
         {msgs.map((m, i) => (m.role === 'user'
           ? (i > 0 || msgs.length > 2 ? <p key={i} className="aic-q">{m.text}</p> : <p key={i} className="aic-q first">{m.text}</p>)
           : <div key={i} className="aic-r a-at"><AText text={m.text} /></div>))}
-        {busy && <div className="aic-sk" aria-hidden="true"><i /><i /><i /></div>}
-        {busy && <p className="aic-wait">{tr("Думаю…")}</p>}
+        {busy && live && <div className="aic-r a-at a-live"><AText text={live} caret /></div>}
+        {busy && !live && <div className="aic-sk" aria-hidden="true"><i /><i /><i /></div>}
+        {busy && !live && <p className="aic-wait">{tr("Думаю…")}</p>}
         {err && <div className="aic-err" role="alert"><p>{err}</p><button className="aic-b" onClick={retry} disabled={off}>{tr("Повторити")}</button></div>}
         {last && !busy && fb && <p className="aic-fb">{tr("Відповідає запасний ШІ")}</p>}
       </div>

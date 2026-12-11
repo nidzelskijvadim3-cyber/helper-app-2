@@ -22,6 +22,9 @@ export function partialReply(raw) {
   return out;
 }
 
+// Що показати, поки ШІ друкує: готова частина поля reply; якщо модель пише не JSON, а просто текст — показуємо його як є
+export const liveOf = raw => { const p = partialReply(raw); return p || (/^\s*(```|\{)/.test(String(raw || '')) ? '' : String(raw || '')); };
+
 // Прочитати потік відповіді (fetch Response з text/plain) до кінця, викликаючи onRaw з накопиченим текстом.
 export async function readTextStream(res, onRaw) {
   const reader = res.body.getReader(), dec = new TextDecoder();
