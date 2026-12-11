@@ -276,13 +276,13 @@ input[type=checkbox]:focus-visible{outline-offset:3px}
 .grp summary::-webkit-details-marker{display:none}
 .grp summary svg{transition:transform .2s}.grp[open] summary svg{transform:rotate(180deg)}
 .cnt{font-weight:500;color:var(--tx3);margin-left:6px}
-.ov{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;z-index:30}
+.ov{position:fixed;inset:0;bottom:calc(0px - var(--ios-gap,0px));background:rgba(0,0,0,.55);display:flex;align-items:flex-end;z-index:30}
 .sheet{background:var(--surface);width:100%;max-width:560px;margin:0 auto;border-radius:var(--r-20) var(--r-20) 0 0;padding:10px 18px calc(18px + env(safe-area-inset-bottom));max-height:92%;overflow-y:auto}
 .sheet::before{content:"";display:block;width:36px;height:5px;border-radius:3px;background:var(--mu);opacity:.5;margin:0 auto 14px}
 .shd{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-6px -6px 12px 0}
 .shd h2{margin:0;font-size:20px;line-height:1.25;font-weight:600}
 .shd .ib{width:44px;height:44px;color:var(--mu);background:var(--fill)}
-.nv{position:fixed;inset:0;z-index:20;background:var(--bg);padding:calc(14px + env(safe-area-inset-top)) 18px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;max-width:560px;margin:0 auto}
+.nv{position:fixed;inset:0;bottom:calc(0px - var(--ios-gap,0px));z-index:20;background:var(--bg);padding:calc(14px + env(safe-area-inset-top)) 18px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;max-width:560px;margin:0 auto}
 .nvbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}.nvbar .chip{margin:0}
 .flow{position:relative;flex:1;display:flex;flex-direction:column;justify-content:center;text-align:center}
 .hid{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:16px;resize:none;border:0}
@@ -2607,7 +2607,7 @@ button.flip:focus-visible{outline:var(--focus-w) solid var(--accent-tx);outline-
 /* ---------- фон: меш-градієнт ---------- */
 html{background:var(--bg)}
 body{background:transparent;font-family:var(--font-body);font-feature-settings:"tnum" 1,"lnum" 1;-webkit-font-smoothing:antialiased}
-body::before{content:"";position:fixed;left:0;top:0;right:0;height:100vh;height:100lvh;z-index:-1;background:var(--bg-grad);pointer-events:none}
+body::before{content:"";position:fixed;left:0;top:0;right:0;height:100vh;height:calc(100lvh + var(--ios-gap,0px));z-index:-1;background:var(--bg-grad);pointer-events:none}
 h1,h2,h3,.disp{font-family:var(--font-body);font-weight:var(--fw-semibold);letter-spacing:-.01em}
 h1{letter-spacing:var(--ls-display)}
 ::placeholder{color:var(--tx2)}
@@ -2655,7 +2655,8 @@ input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)
 @media (hover:hover){input[type=checkbox]:not(:checked):hover{background:var(--accent-soft);border-color:var(--accent-tx)}}
 
 /* ---------- навігація: телефон — плаваючий док ---------- */
-.nav{left:16px;right:16px;bottom:max(12px,env(safe-area-inset-bottom));left:max(16px,env(safe-area-inset-left));right:max(16px,env(safe-area-inset-right));padding:6px;border-radius:34px;border-top:var(--line) solid var(--glass-bd);gap:0}
+/* --ios-gap: обхід бага iOS 26 (вікно коротше за екран, знизу смуга) — опускаємо док до справжнього низу; кнопка «+» і тости — разом із ним */
+.nav{left:16px;right:16px;bottom:max(12px,env(safe-area-inset-bottom));bottom:calc(max(12px,env(safe-area-inset-bottom)) - var(--ios-gap,0px));left:max(16px,env(safe-area-inset-left));right:max(16px,env(safe-area-inset-right));padding:6px;border-radius:34px;border-top:var(--line) solid var(--glass-bd);gap:0}
 .nav button{min-height:56px;border-radius:28px;gap:2px;color:var(--tx2)}
 .nav-ic{width:auto;height:28px;background:none!important}
 .nav button[aria-current="page"],.nav button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-tx)}
@@ -2664,8 +2665,8 @@ input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)
 .nav .bdg,.nav button[aria-current="page"] .bdg{background:var(--accent);color:var(--on-accent);box-shadow:none;top:-4px}
 @media (hover:hover){.nav button:not([aria-current="page"]):hover{background:var(--hover);color:var(--tx)}}
 .wrap{padding-bottom:calc(120px + env(safe-area-inset-bottom))}
-.fab{border-radius:50%;bottom:calc(100px + env(safe-area-inset-bottom))}
-.toast{bottom:calc(100px + env(safe-area-inset-bottom))}
+.fab{border-radius:50%;bottom:calc(100px + env(safe-area-inset-bottom) - var(--ios-gap,0px))}
+.toast{bottom:calc(100px + env(safe-area-inset-bottom) - var(--ios-gap,0px))}
 /* аватар-вхід у Налаштування */
 .me{border-radius:50%;background:var(--field);border:var(--line) solid var(--glass-bd);color:var(--tx);width:48px;height:48px;top:20px;right:16px}
 .me.has-dot i{border-color:var(--glass)}

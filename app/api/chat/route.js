@@ -402,7 +402,11 @@ export async function POST(req) {
   // увесь запит (з усіма запасними ШІ) має вкластися в maxDuration 60 с: потоку даємо лише залишок, з запасом 5 с
   const t0 = Date.now(), left = () => 55000 - (Date.now() - t0);
   const gone = () => !!(req.signal && req.signal.aborted); // користувач натиснув «Стоп» — далі не йдемо (зайвий платний запит)
-  const streamed = (body, ai) => new Response(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-AI': ai } });
+  // Safari (iPhone/iPad) накопичує перші ~512–1024 байти відповіді, щоб вгадати її тип, і лише тоді віддає потік сторінці:
+  // nosniff + 1 КБ пробілів попереду — і текст іде одразу. Пробіли перед JSON нешкідливі (клієнт обрізає, partialReply шукає "reply").
+  const PAD = new TextEncoder().encode(' '.repeat(1024));
+  const padded = body => { const rd = body.getReader(); let first = true; return new ReadableStream({ async pull(c) { if (first) { first = false; c.enqueue(PAD); return; } const { value, done } = await rd.read(); if (done) c.close(); else c.enqueue(value); }, cancel(r) { return rd.cancel(r); } }); };
+  const streamed = (body, ai) => new Response(padded(body), { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Content-Type-Options': 'nosniff', 'X-AI': ai } });
   for (const name of order) {
     if (gone()) return new Response(null, { status: 499 });
     if (errs.length && left() < 8000) break; // на запасний ШІ часу вже не лишилось

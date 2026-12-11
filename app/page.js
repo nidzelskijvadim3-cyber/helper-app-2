@@ -216,7 +216,8 @@ async function callAIx(body, signal, onRaw) {
   } catch (e) { if (e && e.name === 'AbortError') throw e; const err = new Error(tr("Немає зв’язку із сервером.")); err.code = 0; err.detail = String(e && e.message || e); throw err; }
   if (r.ok && /^text\/plain/.test(r.headers.get('content-type') || '')) {
     let text = '';
-    try { text = await readTextStream(r, onRaw); }
+    // сервер шле попереду 1 КБ пробілів (щоб Safari не накопичував відповідь) — відкидаємо їх тут
+    try { text = (await readTextStream(r, onRaw && (x => onRaw(x.trimStart())))).trimStart(); }
     catch (e) { if (e && e.name === 'AbortError') throw e; const err = new Error(tr("Зв’язок перервався. Спробуйте ще раз.")); err.code = 0; err.detail = String(e && e.message || e); throw err; }
     if (!text.trim()) { const err = new Error(tr("Порожня відповідь")); err.code = 0; throw err; }
     const ai = r.headers.get('x-ai') || 'claude';
@@ -459,6 +460,27 @@ function App() {
     const onVv = () => { const kb = vv.height < window.innerHeight - 120; if (wasKb && !kb && root.classList.contains('kb-open')) close(); wasKb = kb; };
     document.addEventListener('focusin', on); document.addEventListener('focusout', off); if (vv) vv.addEventListener('resize', onVv);
     return () => { clearTimeout(t); document.removeEventListener('focusin', on); document.removeEventListener('focusout', off); if (vv) vv.removeEventListener('resize', onVv); root.classList.remove('kb-open'); };
+  }, []);
+  // iOS 26, застосунок з екрана «Додому»: вікно іноді коротше за фізичний екран — знизу порожня смуга під док-панеллю.
+  // Міряємо розрив (екран мінус висота вікна) і віддаємо в CSS як --ios-gap. Поки відкрита клавіатура — не міряємо.
+  useEffect(() => {
+    // лише iPhone: на iPad вікно законно буває меншим за екран (Split View, Stage Manager) — там обхід сховав би нижні кнопки.
+    // Вимикач на випадок, якщо обхід на якомусь пристрої зашкодить: localStorage 'helper-no-iosgap' = '1'.
+    if (!window.navigator.standalone || !/iPhone/.test(navigator.userAgent)) return;
+    try { if (localStorage.getItem('helper-no-iosgap') === '1') return; } catch (e) {}
+    const root = document.documentElement;
+    const fit = () => {
+      const port = window.innerWidth < window.innerHeight, sh = port ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+      const vv = window.visualViewport, kb = vv && vv.height < window.innerHeight - 120;
+      if (kb) return;
+      const sw = port ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+      if (Math.abs(window.innerWidth - sw) > 1) { root.style.setProperty('--ios-gap', '0px'); return; } // вікно не на весь екран — не чіпаємо
+      const gap = sh - window.innerHeight;
+      root.style.setProperty('--ios-gap', (gap > 0 && gap <= 120 ? gap : 0) + 'px');
+    };
+    fit(); const t = setTimeout(fit, 500);
+    window.addEventListener('resize', fit); window.addEventListener('orientationchange', fit); document.addEventListener('visibilitychange', fit);
+    return () => { clearTimeout(t); window.removeEventListener('resize', fit); window.removeEventListener('orientationchange', fit); document.removeEventListener('visibilitychange', fit); };
   }, []);
   // лінія «зараз» на шкалі дня: перемальовувати раз на хвилину
   useEffect(() => { const iv = setInterval(() => setTick(x => x + 1), 60000); return () => clearInterval(iv); }, []);
