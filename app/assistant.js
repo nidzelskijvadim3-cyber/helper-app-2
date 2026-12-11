@@ -5,7 +5,7 @@ import { useState, useEffect, useRef } from 'react';
 import { t as tr, tf, loc, getLang, plural } from './i18n';
 import { listDocs, getDocFull, docMaterial, materialOf, TEXT_PAGES, shrink, Layer } from './docs';
 import { noDateTasks } from './plan';
-import { partialReply } from './aistream';
+import { partialReply, liveOf, streamDiag } from './aistream';
 
 const P = {
   ai: <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" />,
@@ -127,6 +127,7 @@ export default function Assistant(props) {
   const [att, setAtt] = useState([]);
   const [busy, setBusy] = useState(null); // id розмови, що чекає відповіді
   const [streamTx, setStreamTx] = useState(''); // текст відповіді, що ще друкується (потік)
+  const [dg, setDg] = useState(''); // ТИМЧАСОВО: діагностика потоку під останньою відповіддю
   const [online, setOnline] = useState(true);
   const [menu, setMenu] = useState(false);
   const [pick, setPick] = useState(null); // { step: 'mat'|'pages'|'deck', ... }
@@ -288,7 +289,8 @@ export default function Assistant(props) {
       pics.forEach((u, i) => { images.push(u); labels.push(tr("Фото") + ' ' + (i + 1)); });
       const list = hist.filter(m => !m.err && !m.stopped).slice(-12);
       const messages = list.map((m, i) => ({ role: m.role, text: forAI(m), ...(i === list.length - 1 && images.length ? { images, imageLabels: labels } : {}) }));
-      const raw = await call({ mode: mode === 'learn' ? 'tutor' : 'chat', messages, ctx: { ...base, material } }, ac.signal, r => setStreamTx(partialReply(r)));
+      const raw = await call({ mode: mode === 'learn' ? 'tutor' : 'chat', messages, ctx: { ...base, material } }, ac.signal, r => setStreamTx(liveOf(r)));
+      setDg(streamDiag.last);
       let { reply, actions } = parseAI(raw);
       if (reply === raw) reply = partialReply(raw) || reply; // обірваний JSON (ліміт / відмова посеред потоку) — показуємо вже написаний текст, а не сирий JSON
       if (mode === 'learn') actions = actions.filter(a => a.type === 'add_cards');
@@ -605,6 +607,7 @@ export default function Assistant(props) {
           {m.text && <div className="a-ma"><button className="a-tb" onClick={() => { try { navigator.clipboard.writeText(String(m.text).replace(/\[(?:с|c|С|S|s)\.?\s*(\d+(?:\s*[–-]\s*\d+)?)\]/g, '(' + tr("с.") + ' $1)')).then(() => setCopied(i), () => {}); } catch (e) {} }}>
             <I n={copied === i ? 'check' : 'copy'} s={18} />{copied === i ? tr("Скопійовано") : tr("Скопіювати")}</button>
             {i === lastModel && m.ref && m.ref.k === 'note' && <button className="a-tb" onClick={() => onOpenRef(m.ref)}><I n="doc" s={18} />{tr("Відкрити")} «{m.ref.title}»</button>}</div>}
+          {i === lastModel && dg && <div className="a-dg">Діагностика: {dg}</div>}
         </div>)}
     {busyHere && streamTx && <div className="a-am a-live" aria-busy="true">{amHead}<div className="a-at"><AText text={streamTx} caret /></div></div>}
   </div>;
