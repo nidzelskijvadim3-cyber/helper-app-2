@@ -210,6 +210,7 @@ const tScore = t => t.qs.reduce((s, q, i) => s + (q.type === 'choice' ? (t.ans[i
 // Відповідь сервера цілком { text, ai, fb } — для Помічника в редакторі (примітка «Відповідає запасний ШІ»)
 // onRaw — потік: сервер віддає текст частинами (text/plain), onRaw отримує накопичений текст. Запасні ШІ відповідають цілком (JSON).
 async function callAIx(body, signal, onRaw) {
+  const t0 = performance.now();
   let r;
   try {
     r = await fetch('/api/chat', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-pass': localStorage.getItem('helper-pass') || '' }, body: JSON.stringify({ ...body, lang: getLang(), ...(onRaw ? { stream: true, sse: 1 } : {}) }) });
@@ -218,7 +219,7 @@ async function callAIx(body, signal, onRaw) {
   if (r.ok && /^text\/(plain|event-stream)/.test(r.headers.get('content-type') || '')) {
     let text = '';
     // сервер шле попереду 1 КБ пробілів (щоб Safari не накопичував відповідь) — відкидаємо їх тут
-    try { text = (await readTextStream(r, onRaw && (x => onRaw(x.trimStart())))).trimStart(); }
+    try { text = (await readTextStream(r, onRaw && (x => onRaw(x.trimStart())), t0)).trimStart(); }
     catch (e) { if (e && e.name === 'AbortError') throw e; const err = new Error(tr("Зв’язок перервався. Спробуйте ще раз.")); err.code = 0; err.detail = String(e && e.message || e); throw err; }
     if (!text.trim()) { const err = new Error(tr("Порожня відповідь")); err.code = 0; throw err; }
     const ai = r.headers.get('x-ai') || 'claude';
