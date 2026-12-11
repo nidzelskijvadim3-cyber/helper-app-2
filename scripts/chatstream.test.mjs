@@ -40,14 +40,22 @@ await ok('stream: true → text/plain потоком, цілий JSON у кін�
   assert.match(r.headers.get('content-type'), /^text\/plain/);
   const reader = r.body.getReader(), dec = new TextDecoder(); let raw = '', chunks = 0;
   for (;;) { const { value, done } = await reader.read(); if (done) break; raw += dec.decode(value, { stream: true }); chunks++; }
-  assert.equal(raw, '{"reply":"Привіт!","actions":[]}');
-  assert.ok(chunks >= 2, 'частинами, а не одним шматком');
+  assert.equal(raw.trimStart(), '{"reply":"Привіт!","actions":[]}');
+  assert.ok(chunks >= 3, 'частинами, а не одним шматком (перший — пробіли для Safari)');
   assert.equal(lastBody.stream, true);
   assert.equal(lastBody.model, 'claude-haiku-5-5');
   assert.ok(Array.isArray(lastBody.system) && lastBody.system[0].cache_control, 'незмінна частина промпту кешується');
   assert.ok(lastBody.system.length === 2 && lastBody.system[1].text.startsWith('Стан застосунку'), 'стан застосунку — окремим блоком після кешованого');
 });
 
+await ok('Safari: потік починається з 1 КБ пробілів і має nosniff (інакше iPhone показує відповідь цілою)', async () => {
+  mode = 'ok';
+  const r = await call({ mode: 'chat', stream: true, ctx, messages: [{ role: 'user', text: 'Привіт' }] });
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  const t = await r.text();
+  assert.ok(/^ {1024}\{/.test(t), 'спершу 1024 пробіли, далі JSON');
+  assert.equal(JSON.parse(t).reply, 'Привіт!');
+});
 await ok('без stream → як раніше, JSON { text, ai }', async () => {
   const r = await call({ mode: 'chat', ctx, messages: [{ role: 'user', text: 'Привіт' }] });
   const d = await r.json();
@@ -92,7 +100,7 @@ await ok('Gemini: потік через streamGenerateContent?alt=sse, поді�
   const r = await call({ mode: 'chat', stream: true, ctx, messages: [{ role: 'user', text: 'Привіт' }] });
   assert.match(r.headers.get('content-type'), /^text\/plain/);
   assert.equal(r.headers.get('x-ai'), 'gemini');
-  assert.equal(await r.text(), '{"reply":"Gemini!"}');
+  assert.equal((await r.text()).trimStart(), '{"reply":"Gemini!"}');
   assert.match(gemUrl, /:streamGenerateContent\?alt=sse$/);
 });
 
@@ -101,7 +109,7 @@ await ok('порядок як на production (claude,gemini): Claude впав �
   const r = await call({ mode: 'chat', stream: true, ctx, messages: [{ role: 'user', text: 'Привіт' }] });
   assert.match(r.headers.get('content-type'), /^text\/plain/);
   assert.equal(r.headers.get('x-ai'), 'gemini');
-  assert.equal(await r.text(), '{"reply":"Gemini!"}');
+  assert.equal((await r.text()).trimStart(), '{"reply":"Gemini!"}');
   process.env.AI_ORDER = prev;
 });
 await ok('пояснення (explain) теж іде потоком', async () => {
