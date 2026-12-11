@@ -18,7 +18,7 @@ import { localParse } from './qparse';
 import { PwaBar } from './pwa';
 import { AuthGate, AccountCard, useAuth } from './auth';
 import { isNetErr, syncStateOf } from './neterr';
-import { readTextStream } from './aistream';
+import { readTextStream, partialReply, liveOf } from './aistream';
 import { buildBackup, downloadBlob, backupName, inspectBackup, applyBackup, getBkMeta, setBkMeta } from './backup';
 import { SC, SC_GROUPS, scFind, inField, composing, oneKeysOn, setOneKeys, keyLabel, announce } from './shortcuts';
 import { normCard, needsNorm, preview as srsPreview, queue as srsQueue, nextUp, isLearned, resetCard, newCardFields, ivParts, NEW_PER_DAY } from './srs';
@@ -189,7 +189,7 @@ function applyActions(acts, st) {
 const clean = raw => String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
 function parseAI(raw) {
   try { const o = JSON.parse(clean(raw)); return { reply: String(o.reply || ''), actions: Array.isArray(o.actions) ? o.actions : [] }; }
-  catch (e) { return { reply: String(raw), actions: [] }; }
+  catch (e) { return { reply: partialReply(raw) || String(raw), actions: [] }; } // обірваний за часом JSON — текст reply, а не сирий JSON
 }
 function parseQuiz(raw) {
   try {
@@ -329,6 +329,7 @@ function App() {
   const [tmsg, setTmsg] = useState('');
   const [tview, setTview] = useState(null);
   const [xbusy, setXbusy] = useState({}); // «Поясни»: { 'testId:i': 'busy' | 'err' }
+  const [xlive, setXlive] = useState({}); // «Поясни»: текст, що ще друкується (потік), { 'testId:i': '…' }
   const [xopen, setXopen] = useState({}); // розкриті пояснення
   const [ctp, setCtp] = useState(null); // превʼю «Картки з помилок»: { tid, rows:[{q,a,on}], deck, draft }
   const [toast, setToast] = useState(null); // { text, undo? }
@@ -933,12 +934,14 @@ function App() {
       if (r && r.nums.length) { const mo = materialOf(r, t.src.title || r.title); ctx.material = mo.material; if (mo.images.length) msg = { ...msg, images: mo.images, imageLabels: mo.labels }; }
     }
     try {
-      const raw = await callAI({ mode: 'explain', messages: [msg], ctx });
+      let raf = 0; const onRaw = r => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => setXlive(o => ({ ...o, [key]: liveOf(r) }))); };
+      const raw = await callAI({ mode: 'explain', messages: [msg], ctx }, undefined, onRaw).finally(() => cancelAnimationFrame(raf));
       const text = parseAI(raw).reply.trim();
       if (!text) throw new Error('empty');
       setTests(ts => ts.map(x => (x.id === t.id ? { ...x, expl: { ...(x.expl || {}), [i]: text } } : x)));
       setXbusy(b => { const n = { ...b }; delete n[key]; return n; });
     } catch (e) { setXbusy(b => ({ ...b, [key]: e && e.code === 401 ? 'e401' : 'err' })); }
+    setXlive(o => { const n = { ...o }; delete n[key]; return n; });
   }
 
   const exRow = i => (
@@ -2009,8 +2012,9 @@ function App() {
                   return <div className="xpl">
                     <button className="chip sm xpl-b" aria-expanded={op && (!!txt || !!st)} aria-controls={bid} onClick={() => { if (txt) setXopen(o => ({ ...o, [key]: !op })); else explainQ(tt, i); }} disabled={st === 'busy'}>
                       <Icon n="ai" s={16} />{txt ? (op ? tr("Сховати пояснення") : tr("Пояснення")) : tr("Поясни")}</button>
-                    <div id={bid} className="xpl-o" aria-live="polite">
-                      {op && st === 'busy' && <p className="xpl-l"><span className="typing" aria-hidden="true"><i /><i /><i /></span>{tr("Пояснюю…")}</p>}
+                    <div id={bid} className="xpl-o" aria-live="polite" aria-busy={st === 'busy' ? 'true' : undefined}>
+                      {op && st === 'busy' && xlive[key] && <div className="xpl-t"><Rich text={xlive[key]} /></div>}
+                      {op && st === 'busy' && !xlive[key] && <p className="xpl-l"><span className="typing" aria-hidden="true"><i /><i /><i /></span>{tr("Пояснюю…")}</p>}
                       {op && (st === 'err' || st === 'e401') && <div className="xpl-e" role="alert"><span>{st === 'e401' ? tr("Введіть пароль у налаштуваннях (шестерня вгорі) і повторіть запит.") : tr("Не вдалося отримати пояснення.")}</span><button className="chip sm" onClick={() => explainQ(tt, i)}>{tr("Повторити")}</button></div>}
                       {op && txt && !st && <div className="xpl-t"><Rich text={txt} /></div>}
                     </div>

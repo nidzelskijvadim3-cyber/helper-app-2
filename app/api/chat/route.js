@@ -59,12 +59,13 @@ const claudeParams = (system, messages, mode) => ({
 // Таймаут SDK рахує лише до заголовків відповіді, тож для потоку свої межі: перший текст за 20 с (інакше — запасний ШІ),
 // увесь потік — 50 с (maxDuration 60). Відміна клієнтом (reqSignal, cancel) зупиняє запит до Anthropic.
 const FIRST_MS = Number(process.env.AI_FIRST_MS) || 20000, TOTAL_MS = 50000; // AI_FIRST_MS — лише для тестів
-async function claudeStream(system, messages, mode, reqSignal) {
+// budget — скільки мс лишилось у межах maxDuration (якщо цей ШІ запасний, частину часу вже витратив попередній)
+async function claudeStream(system, messages, mode, reqSignal, budget = TOTAL_MS) {
   const client = new Anthropic({ maxRetries: 1, timeout: 25000 });
   const ac = new AbortController();
   const abort = () => ac.abort();
   if (reqSignal) { if (reqSignal.aborted) abort(); else reqSignal.addEventListener('abort', abort, { once: true }); }
-  const firstT = setTimeout(abort, FIRST_MS), totalT = setTimeout(abort, TOTAL_MS);
+  const firstT = setTimeout(abort, Math.min(FIRST_MS, budget)), totalT = setTimeout(abort, Math.min(TOTAL_MS, budget));
   const done_ = () => { clearTimeout(firstT); clearTimeout(totalT); if (reqSignal) reqSignal.removeEventListener('abort', abort); };
   const stream = client.messages.stream(claudeParams(system, messages, mode), { signal: ac.signal });
   const it = stream[Symbol.asyncIterator]();
@@ -157,11 +158,11 @@ const geminiText = d => ((d && d.candidates && d.candidates[0] && d.candidates[0
 
 // Потоковий Gemini (streamGenerateContent, SSE): ті самі межі часу, що й у claudeStream.
 // Помилка (зокрема ліміт безкоштовного рівня, 429) до першого тексту → кидаємо, маршрут переходить до запасного ШІ.
-async function geminiStream(system, appMessages, reqSignal) {
+async function geminiStream(system, appMessages, reqSignal, budget = TOTAL_MS) {
   const ac = new AbortController();
   const abort = () => ac.abort();
   if (reqSignal) { if (reqSignal.aborted) abort(); else reqSignal.addEventListener('abort', abort, { once: true }); }
-  const firstT = setTimeout(abort, FIRST_MS), totalT = setTimeout(abort, TOTAL_MS);
+  const firstT = setTimeout(abort, Math.min(FIRST_MS, budget)), totalT = setTimeout(abort, Math.min(TOTAL_MS, budget));
   const done_ = () => { clearTimeout(firstT); clearTimeout(totalT); if (reqSignal) reqSignal.removeEventListener('abort', abort); };
   let reader, buf = '';
   const dec = new TextDecoder();
@@ -396,24 +397,25 @@ export async function POST(req) {
     return Response.json({ error: (de ? 'Leere Anfrage.' : 'Порожній запит.') }, { status: 400 });
   }
   const errs = [];
-  // Потік (чат, репетитор, редактор): текст іде одразу, щойно модель почала писати. Лише Claude; запасні ШІ — цілою відповіддю.
-  if (wantStream && order[0] === 'claude') {
-    const msgs = toClaudeMessages(messages);
-    try {
-      if (msgs.length) {
-        const body = await claudeStream(system, msgs, mode, req.signal);
-        return new Response(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-AI': 'claude' } });
-      }
-    } catch (e) { console.error('Claude API error:', e); errs.push('claude: ' + (e instanceof Anthropic.APIError || e instanceof Anthropic.APIConnectionError ? errorText(e) : e.message)); }
-    order.shift();
-  } else if (wantStream && order[0] === 'gemini') {
-    try {
-      const body = await geminiStream(system, messages, req.signal);
-      return new Response(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-AI': 'gemini' } });
-    } catch (e) { console.error('Gemini API error:', e.message); errs.push('gemini: ' + e.message); }
-    order.shift();
-  }
+  // Потік (чат, репетитор, редактор, пояснення): текст іде одразу, щойно модель почала писати.
+  // Пробуємо ШІ по черзі: хто вміє потік (Claude, Gemini) — відповідає потоком, навіть якщо він запасний; решта — цілою відповіддю.
+  // увесь запит (з усіма запасними ШІ) має вкластися в maxDuration 60 с: потоку даємо лише залишок, з запасом 5 с
+  const t0 = Date.now(), left = () => 55000 - (Date.now() - t0);
+  const gone = () => !!(req.signal && req.signal.aborted); // користувач натиснув «Стоп» — далі не йдемо (зайвий платний запит)
+  const streamed = (body, ai) => new Response(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-AI': ai } });
   for (const name of order) {
+    if (gone()) return new Response(null, { status: 499 });
+    if (errs.length && left() < 8000) break; // на запасний ШІ часу вже не лишилось
+    if (wantStream && name === 'claude') {
+      const msgs = toClaudeMessages(messages);
+      if (msgs.length) {
+        try { return streamed(await claudeStream(system, msgs, mode, req.signal, left()), 'claude'); }
+        catch (e) { console.error('Claude API error:', e); errs.push('claude: ' + (e instanceof Anthropic.APIError || e instanceof Anthropic.APIConnectionError ? errorText(e) : e.message)); continue; }
+      }
+    } else if (wantStream && name === 'gemini') {
+      try { return streamed(await geminiStream(system, messages, req.signal, left()), 'gemini'); }
+      catch (e) { console.error('Gemini API error:', e.message); errs.push('gemini: ' + e.message); continue; }
+    }
     const res = await PROVIDERS[name].run(system, messages, mode);
     // ai — хто відповів (для примітки «Відповідає запасний ШІ» в редакторі); старі клієнти поле ігнорують
     if (res.ok) return Response.json({ text: res.text, ai: name, fb: name !== 'claude' });

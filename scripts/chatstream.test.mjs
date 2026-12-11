@@ -96,6 +96,26 @@ await ok('Gemini: потік через streamGenerateContent?alt=sse, поді�
   assert.match(gemUrl, /:streamGenerateContent\?alt=sse$/);
 });
 
+await ok('порядок як на production (claude,gemini): Claude впав → запасний Gemini теж відповідає ПОТОКОМ', async () => {
+  mode = 'fail'; const prev = process.env.AI_ORDER; process.env.AI_ORDER = 'claude,gemini';
+  const r = await call({ mode: 'chat', stream: true, ctx, messages: [{ role: 'user', text: 'Привіт' }] });
+  assert.match(r.headers.get('content-type'), /^text\/plain/);
+  assert.equal(r.headers.get('x-ai'), 'gemini');
+  assert.equal(await r.text(), '{"reply":"Gemini!"}');
+  process.env.AI_ORDER = prev;
+});
+await ok('пояснення (explain) теж іде потоком', async () => {
+  const r = await call({ mode: 'explain', stream: true, ctx: { q: 'Q', correct: 'A', user: 'B' }, messages: [{ role: 'user', text: 'Поясни' }] });
+  assert.match(r.headers.get('content-type'), /^text\/plain/);
+  assert.ok((await r.text()).length > 0);
+});
+await ok('«Стоп» до відповіді → 499, запасні ШІ (DeepSeek) не викликаються', async () => {
+  const ac = new AbortController(); ac.abort(); const before = dsCalls.length; dsEmpty = true;
+  const r = await POST(new Request('http://x/api/chat', { method: 'POST', signal: ac.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'chat', stream: true, ctx, messages: [{ role: 'user', text: 'Привіт' }] }) }));
+  assert.equal(r.status, 499);
+  assert.equal(dsCalls.length, before);
+  dsEmpty = false;
+});
 await ok('Gemini: ліміт безкоштовного рівня (429) → відповідає DeepSeek', async () => {
   gem = 'quota';
   const r = await call({ mode: 'chat', stream: true, ctx, messages: [{ role: 'user', text: 'Привіт' }] });
