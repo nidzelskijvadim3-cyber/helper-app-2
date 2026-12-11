@@ -212,9 +212,10 @@ const tScore = t => t.qs.reduce((s, q, i) => s + (q.type === 'choice' ? (t.ans[i
 async function callAIx(body, signal, onRaw) {
   let r;
   try {
-    r = await fetch('/api/chat', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-pass': localStorage.getItem('helper-pass') || '' }, body: JSON.stringify({ ...body, lang: getLang(), ...(onRaw ? { stream: true } : {}) }) });
+    r = await fetch('/api/chat', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-pass': localStorage.getItem('helper-pass') || '' }, body: JSON.stringify({ ...body, lang: getLang(), ...(onRaw ? { stream: true, sse: 1 } : {}) }) });
   } catch (e) { if (e && e.name === 'AbortError') throw e; const err = new Error(tr("Немає зв’язку із сервером.")); err.code = 0; err.detail = String(e && e.message || e); throw err; }
-  if (r.ok && /^text\/plain/.test(r.headers.get('content-type') || '')) {
+  // потік: text/event-stream (Safari на iPhone не віддає сторінці частини text/plain) або text/plain від старого сервера
+  if (r.ok && /^text\/(plain|event-stream)/.test(r.headers.get('content-type') || '')) {
     let text = '';
     // сервер шле попереду 1 КБ пробілів (щоб Safari не накопичував відповідь) — відкидаємо їх тут
     try { text = (await readTextStream(r, onRaw && (x => onRaw(x.trimStart())))).trimStart(); }
@@ -461,26 +462,16 @@ function App() {
     document.addEventListener('focusin', on); document.addEventListener('focusout', off); if (vv) vv.addEventListener('resize', onVv);
     return () => { clearTimeout(t); document.removeEventListener('focusin', on); document.removeEventListener('focusout', off); if (vv) vv.removeEventListener('resize', onVv); root.classList.remove('kb-open'); };
   }, []);
-  // iOS 26, застосунок з екрана «Додому»: вікно іноді коротше за фізичний екран — знизу порожня смуга під док-панеллю.
-  // Міряємо розрив (екран мінус висота вікна) і віддаємо в CSS як --ios-gap. Поки відкрита клавіатура — не міряємо.
+  // iOS 26, застосунок з екрана «Додому» на iPhone: якщо сторінка нижча за екран, система вважає вікно коротшим —
+  // фон і док закінчуються вище, знизу порожня смуга. На довгих сторінках (як «Матеріали») бага немає.
+  // Тому документ завжди на 1 px вищий за фізичний екран. Вимикач: localStorage 'helper-no-iosfix' = '1'.
   useEffect(() => {
-    // лише iPhone: на iPad вікно законно буває меншим за екран (Split View, Stage Manager) — там обхід сховав би нижні кнопки.
-    // Вимикач на випадок, якщо обхід на якомусь пристрої зашкодить: localStorage 'helper-no-iosgap' = '1'.
     if (!window.navigator.standalone || !/iPhone/.test(navigator.userAgent)) return;
-    try { if (localStorage.getItem('helper-no-iosgap') === '1') return; } catch (e) {}
+    try { if (localStorage.getItem('helper-no-iosfix') === '1') return; } catch (e) {}
     const root = document.documentElement;
-    const fit = () => {
-      const port = window.innerWidth < window.innerHeight, sh = port ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
-      const vv = window.visualViewport, kb = vv && vv.height < window.innerHeight - 120;
-      if (kb) return;
-      const sw = port ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
-      if (Math.abs(window.innerWidth - sw) > 1) { root.style.setProperty('--ios-gap', '0px'); return; } // вікно не на весь екран — не чіпаємо
-      const gap = sh - window.innerHeight;
-      root.style.setProperty('--ios-gap', (gap > 0 && gap <= 120 ? gap : 0) + 'px');
-    };
-    fit(); const t = setTimeout(fit, 500);
-    window.addEventListener('resize', fit); window.addEventListener('orientationchange', fit); document.addEventListener('visibilitychange', fit);
-    return () => { clearTimeout(t); window.removeEventListener('resize', fit); window.removeEventListener('orientationchange', fit); document.removeEventListener('visibilitychange', fit); };
+    const fit = () => { const port = window.innerWidth < window.innerHeight; root.style.minHeight = ((port ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height)) + 1) + 'px'; };
+    fit(); window.addEventListener('orientationchange', fit); window.addEventListener('resize', fit);
+    return () => { window.removeEventListener('orientationchange', fit); window.removeEventListener('resize', fit); root.style.minHeight = ''; };
   }, []);
   // лінія «зараз» на шкалі дня: перемальовувати раз на хвилину
   useEffect(() => { const iv = setInterval(() => setTick(x => x + 1), 60000); return () => clearInterval(iv); }, []);

@@ -56,6 +56,14 @@ await ok('Safari: потік починається з 1 КБ пробілів �
   assert.ok(/^ {1024}\{/.test(t), 'спершу 1024 пробіли, далі JSON');
   assert.equal(JSON.parse(t).reply, 'Привіт!');
 });
+await ok('sse: 1 → Content-Type text/event-stream (Safari на iPhone), тіло те саме', async () => {
+  const r = await call({ mode: 'chat', stream: true, sse: 1, ctx, messages: [{ role: 'user', text: 'Привіт' }] });
+  assert.match(r.headers.get('content-type'), /^text\/event-stream/);
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  const t = await r.text();
+  assert.ok(/^ {1024}\{/.test(t), 'і тут спершу 1 КБ пробілів');
+  assert.equal(JSON.parse(t).reply, 'Привіт!');
+});
 await ok('без stream → як раніше, JSON { text, ai }', async () => {
   const r = await call({ mode: 'chat', ctx, messages: [{ role: 'user', text: 'Привіт' }] });
   const d = await r.json();

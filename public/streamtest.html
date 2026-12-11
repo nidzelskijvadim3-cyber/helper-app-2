@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Тест потоку</title>
+<style>
+  body { font: 17px/1.45 -apple-system, system-ui, sans-serif; margin: 0; padding: 24px 18px; background: #16132e; color: #f2f0ff; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  p { color: #c9c4e8; margin: 0 0 18px; }
+  button { font: inherit; font-weight: 600; min-height: 48px; padding: 0 20px; border: 0; border-radius: 14px; background: #8f7bff; color: #16132e; }
+  .row { margin: 14px 0; padding: 14px; border-radius: 14px; background: #241f45; }
+  .row b { display: block; margin-bottom: 4px; }
+  .ok { color: #7ee0a5; } .bad { color: #ff9a8a; }
+</style>
+</head>
+<body>
+<h1>Тест потоку</h1>
+<p>Сервер надсилає 8 частин по одній кожні 0,4 с. Тут видно, чи телефон отримує їх по черзі, чи все разом наприкінці. ШІ не викликається.</p>
+<button id="go">Почати тест</button>
+<div id="out"></div>
+<script>
+const types = [['plain', 'Звичайний текст'], ['plainpad', 'Текст + nosniff + пробіли'], ['sse', 'event-stream'], ['ssepad', 'event-stream + пробіли (як у застосунку)']];
+async function run(type, label) {
+  const row = document.createElement('div'); row.className = 'row'; row.innerHTML = '<b>' + label + '</b><span>…</span>';
+  document.getElementById('out').appendChild(row); const span = row.querySelector('span');
+  const t0 = performance.now(); const times = [];
+  try {
+    const r = await fetch('/api/streamtest?type=' + type + '&t=' + Date.now(), { cache: 'no-store' });
+    const rd = r.body.getReader(); let seen = 0, txt = '';
+    for (;;) { const { value, done } = await rd.read(); if (done) break; txt += new TextDecoder().decode(value); const n = (txt.match(/chunk/g) || []).length; if (n > seen) { seen = n; times.push(Math.round(performance.now() - t0)); span.textContent = 'отримано ' + seen + ' з 8…'; } }
+    const spread = times.length ? times[times.length - 1] - times[0] : 0;
+    const good = spread > 1500;
+    span.innerHTML = '<span class="' + (good ? 'ok' : 'bad') + '">' + (good ? '✓ по частинах' : '✗ усе разом') + '</span> · ' + times.join(', ') + ' мс';
+  } catch (e) { span.className = 'bad'; span.textContent = 'помилка: ' + e.message; }
+}
+document.getElementById('go').onclick = async () => { document.getElementById('out').innerHTML = ''; for (const [t, l] of types) await run(t, l); };
+</script>
+</body>
+</html>
